@@ -10,9 +10,4 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: gh release create ${{github.ref_name}} --generate-notes
-        env:
-          GH_TOKEN: ${{secrets.GITHUB_TOKEN}}
+    uses: aileron-projects/workflows/.github/workflows/release-go-library.yaml@v0.0.2

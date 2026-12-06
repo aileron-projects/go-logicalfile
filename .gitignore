@@ -10,6 +10,8 @@ coverage.*
 # Editor/IDE
 .idea/
 .vscode/
+.claude/
+.DS_Store
 
 # Working directories
 study/
