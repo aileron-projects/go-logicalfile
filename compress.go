@@ -11,10 +11,12 @@ var (
 	compressFile = gzipCompressFile
 )
 
-// gzipCompress compressed src files to the dst file.
-// src will be removed after compression successfully finished.
-// gzipCompressFile do nothing when src==dst or level==gzip.NoCompression.
-// Gzip compression level MUST be 0 to 9.
+// gzipCompressFile compresses the src file into the dst file.
+// src is removed after the compression has finished successfully.
+// If level is gzip.NoCompression, src is renamed to dst without compression
+// (nothing is done when src == dst).
+// If src == dst and level is not gzip.NoCompression, it returns [ErrInplace].
+// level is clamped to the range from gzip.HuffmanOnly to gzip.BestCompression.
 // See also [compress/gzip].
 func gzipCompressFile(src, dst string, level int) error {
 	if src == dst {
@@ -56,11 +58,11 @@ func gzipCompressFile(src, dst string, level int) error {
 	return nil
 }
 
-// ReplaceCompressor replaces default compression method.
-// It changes global state.
-// ext should be file extension such as ".gz". Empty is not allowed.
-// compress is the function that compress src file to dst file with the level.
-// compress must not be nil.
+// ReplaceCompressor replaces the default compression method (gzip).
+// It changes the global state, so it affects all logical files.
+// ext is the file extension of compressed files, such as ".gz". It must not be empty.
+// compress is the function that compresses the src file into the dst file
+// with the given level. It must not be nil.
 func ReplaceCompressor(ext string, compress func(src, dst string, level int) error) error {
 	if ext == "" {
 		return ErrEmptyExt

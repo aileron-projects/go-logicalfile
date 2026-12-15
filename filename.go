@@ -20,11 +20,12 @@ type fileInfo struct {
 	index   uint64        // index is the incremental index number. index can be zero.
 }
 
-// listFiles returns file info in the dir those file names
-// match to the given pattern.
-// Given pattern must be valid for [scanFileName].
-// It does not search files of sub-directories of the dir.
-// Returned slice of fileInfo is sorted by age and index.
+// listFiles returns the info of the files in the dir whose names
+// match the given pattern.
+// The pattern must be valid for [parseTimeIndex].
+// It does not search sub-directories of the dir.
+// The returned slice is sorted from the newest file to the oldest,
+// by age and then by index.
 func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool) ([]*fileInfo, *Error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -70,13 +71,13 @@ func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool
 	return files, nil
 }
 
-// repalceFixedParams replaces following format specifiers to value.
+// replaceFixedParams replaces the following format specifiers with their values.
 //   - %H : hostname
 //   - %U : user id. "-1" on windows.
 //   - %G : user group id. "-1" on windows.
 //   - %p : pid (process id)
 //   - %P : ppid (parent process id)
-func repalceFixedParams(pattern string) string {
+func replaceFixedParams(pattern string) string {
 	hostname, _ := os.Hostname()
 	pattern = strings.ReplaceAll(pattern, "%H", hostname)
 	pattern = strings.ReplaceAll(pattern, "%U", strconv.Itoa(os.Getuid()))  // -1 on windows.
@@ -86,8 +87,8 @@ func repalceFixedParams(pattern string) string {
 	return pattern
 }
 
-// formatFileName returns formatted string.
-// Use [scanFileName] to parse time and index from file names.
+// formatFileName returns the file name generated from the format.
+// Use [parseTimeIndex] to parse time and index from file names.
 // Timezone is always [time.Local].
 //
 // Allowed format specifiers are:
@@ -137,18 +138,17 @@ func formatFileName(format string, t time.Time, index uint64) (str string, ok bo
 	return builder.String(), true
 }
 
-// parseTimeIndex parses time and index from str with the fromat.
-// It parses timestamp and index from the str.
-// It returns false when the str does not comply with the format.
-// It returns parsed time and index with true when the str complies with the format.
-// Use [formatFileName] to generate file names that comply with the format.
-// Time zone of parsed time is always [time.Local].
-// If both time '%u' and other time specifiers are exist in the format,
-// it uses unix time as the returned time t.
-// It identifies time that are not exist in the format as zero.
-// For example, when the format has '%Y-%M-%D', the other time of
-// '%h', '%m' and '%s' are recognized as zero.
-// Returned time always be zero value if '%Y', '%M' or '%D' not exist.
+// parseTimeIndex parses the time and index from str using the format.
+// It returns the parsed time and index with true when str matches the format,
+// and false when it does not.
+// Use [formatFileName] to generate file names that match the format.
+// The time zone of the parsed time is always [time.Local].
+// If the format contains both '%u' and other time specifiers,
+// the unix time is used as the returned time t.
+// Time components that are not in the format are treated as zero.
+// For example, when the format has '%Y-%M-%D', the hour, minute and second
+// ('%h', '%m' and '%s') are treated as zero.
+// The returned time is always the zero value if any of '%Y', '%M' or '%D' is missing.
 // See also https://www.w3.org/TR/NOTE-datetime.
 //
 // Allowed format specifiers are:
@@ -234,10 +234,10 @@ func scanFormat(format string) (prefix, rest string, char byte) {
 	}
 }
 
-// scanNumber scans numbers with the specified digit from the beginning of the str.
-// It returns parsed number and the rest of str.
-// It returns false when numbers with given digits were not found.
-// For digit<=0, scanNumber parses all available numbers from the begining of the str.
+// scanNumber scans a number with the specified number of digits from the beginning of str.
+// It returns the parsed number and the rest of str.
+// It returns false when a number with the given digits is not found.
+// For digit<=0, scanNumber parses all available digits from the beginning of str.
 //
 // Examples:
 //
@@ -263,7 +263,7 @@ func scanNumber(str string, digit int) (num uint64, rest string, ok bool) {
 			return 0, "", false // Insufficient number.
 		}
 	}
-	// Format "123" or "0123" are allowed.
+	// Both "123" and "0123" are allowed.
 	// Empty string results in an error.
 	num, err := strconv.ParseUint(str[:digit], 10, 64)
 	if err != nil {

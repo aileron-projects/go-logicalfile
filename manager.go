@@ -16,21 +16,22 @@ import (
 
 // ManagerConfig is the configuration for the physical file manager.
 type ManagerConfig struct {
-	// MaxAge is the maximum age to keep the archived files.
+	// MaxAge is the maximum age of archived files to keep.
+	// Zero or negative value means no limit.
 	// Age is calculated based on the last modified time
 	// obtained by [io/fs.FileInfo].ModTime().
 	// Set UseParsedAge to true to calculate ages using
-	// the time parsed from archived files.
+	// the time parsed from archived file names.
 	MaxAge time.Duration
 	// MaxHistory is the maximum number of archived files to keep.
 	// Zero or negative value means no limit.
 	MaxHistory int
-	// MaxTotalBytes is the maximum total byte size to keep archived files.
-	// Zero or negative value means no limit.
+	// MaxTotalBytes is the maximum total size in bytes of archived files to keep.
+	// Zero means no limit.
 	MaxTotalBytes uint64
-	// UseParsedAge, if true, calculate file ages based on the time
+	// UseParsedAge, if true, calculates file ages based on the time
 	// parsed from archived file names.
-	// Note that time information must be contained in the Pattern.
+	// Note that the Pattern must contain time specifiers.
 	// Missing time components are initialized to their minimum values.
 	// If %Y is not in the Pattern, it will be 1.
 	// If %M is not in the Pattern, it will be 1 (January).
@@ -42,19 +43,20 @@ type ManagerConfig struct {
 	// CompressLv specifies the compression level.
 	// Zero means no compression.
 	CompressLv int
-	// SrcDir is the directory containing source files.
+	// SrcDir is the directory containing the active file.
 	// If empty, DstDir is used.
-	// If both SrcDir and DstDir are empty, current directory is used.
+	// If both SrcDir and DstDir are empty, the current directory is used.
 	SrcDir string
 	// DstDir is the directory containing archived files.
 	// If empty, SrcDir is used.
-	// If both DstDir and SrcDir are empty, current directory is used.
+	// If both DstDir and SrcDir are empty, the current directory is used.
 	DstDir string
-	// Pattern is the file name pattern to be manged.
+	// Pattern is the name pattern of the files to be managed.
 	// Pattern must not contain directories.
-	// Pattern must not be empty when ActiveFile is not specified.
-	// A ".%i" will be added when no specifiers are found.
-	// Following specifiers can be used in the pattern.
+	// If Pattern is empty, ActiveFile is used as the pattern.
+	// ".%i" is inserted before the extension when the pattern
+	// contains none of the time or index specifiers.
+	// The following specifiers can be used in the pattern.
 	//	%Y : YYYY 4 digits year. 0 <= YYYY
 	//	%M : MM 2 digits month. 1 <= MM <= 12
 	//	%D : DD 2 digits day of month. 1 <= DD <= 31
@@ -69,10 +71,11 @@ type ManagerConfig struct {
 	//	%p : pid (process id)
 	//	%P : ppid (parent process id)
 	Pattern string
-	// ActiveFile is the file name that will be used for write target.
-	// ActiveFile is optional and can be used to use fixed file name.
+	// ActiveFile is the name of the file to write to.
+	// ActiveFile is optional. Set it to write to a fixed file name.
+	// If empty, each physical file is created with a name generated from Pattern.
 	// ActiveFile must not contain directories.
-	// Following specifiers can be used in the name.
+	// The following specifiers can be used in the name.
 	//	%H : hostname
 	//	%U : user id. "-1" on windows.
 	//	%G : user group id. "-1" on windows.
@@ -90,12 +93,12 @@ func newManager(c ManagerConfig) (*manager, *Error) {
 		return nil, &Error{Op: OpNewManager, Msg: "ActiveFile must not contain directories", Detail: c.ActiveFile}
 	}
 
-	activeFile := repalceFixedParams(c.ActiveFile)
+	activeFile := replaceFixedParams(c.ActiveFile)
 	if _, _, char := scanFormat(activeFile); char != 0x00 {
 		return nil, &Error{Op: OpNewManager, Msg: "invalid active file pattern", Detail: c.ActiveFile}
 	}
 
-	pattern := repalceFixedParams(cmp.Or(c.Pattern, activeFile))
+	pattern := replaceFixedParams(cmp.Or(c.Pattern, activeFile))
 	if pattern == "" {
 		return nil, &Error{Op: OpNewManager, Msg: "Pattern must not be empty"}
 	}
@@ -142,31 +145,31 @@ func newManager(c ManagerConfig) (*manager, *Error) {
 	return m, nil
 }
 
-// manager manages files that have the specified format in a directory.
-// It archives file from srcDir to dstDir and manages their life.
-// Use [NewManager] to instantiate [Manager].
+// manager manages files whose names match the pattern.
+// It archives files from srcDir to dstDir and removes old archives.
+// Use [newManager] to create a [manager].
 //
-// Manager has the following features:
+// manager has the following features:
 //
 //   - maxAge: Remove archived files older than the age.
 //   - maxHistory: Limit the number of archived files.
-//   - maxTotalSize: Limit the total size of archived files.
-//   - gzip: Compress archived files.
+//   - maxTotal: Limit the total size of archived files.
+//   - compressLv: Compress archived files.
 type manager struct {
 	mu sync.Mutex
-	// maxAge is the maximum age of the backup files in second.
+	// maxAge is the maximum age of the archived files.
 	// Files older than this age will be removed.
-	// Zero or negative means no limitation.
+	// Zero or negative means no limit.
 	maxAge time.Duration
-	// maxBackup is the maximum number of the backup files.
-	// If the number of backup files exceeded this value,
-	// backup files will be removed from the older one.
-	// Zero or negative means no limitation.
+	// maxHistory is the maximum number of the archived files.
+	// If the number of archived files exceeds this value,
+	// archived files are removed from the oldest one.
+	// Zero or negative means no limit.
 	maxHistory int
-	// maxTotal is the maximum total file size in bytes.
-	// Zero or negative means no limitation.
+	// maxTotal is the maximum total size in bytes of the archived files.
+	// Zero means no limit.
 	maxTotal uint64
-	// UseParsedAge, if true, calculate file ages based on the time
+	// useParsedAge, if true, calculates file ages based on the time
 	// parsed from archived file names.
 	useParsedAge bool
 	// compressLv is the compression level.
@@ -180,20 +183,19 @@ type manager struct {
 	// Files will be moved from srcDir to dstDir when archiving them.
 	// Current working directory is used if empty.
 	dstDir string
-	// pattern is archived file name pattern.
+	// pattern is the name pattern of archived files.
 	pattern string
-	// activeFile is active file name.
+	// activeFile is the name of the active file.
 	activeFile string
 	// index is the current index number.
-	// This won't be reset otherwise the instance of
-	// FileManage had been recreated.
+	// It is not reset unless the manager is recreated.
 	index atomic.Uint64
-	// activeFiles is the file list that are not returned to
-	// the manager by Put even they are issued by Get.
+	// activeFiles is the list of files that have been issued by Get
+	// but not yet returned to the manager by Put.
 	// activeFiles are excluded from archive file management.
 	activeFiles map[string]struct{}
-	// wg is the wait group that wait all tasks that
-	// manageArchives spawns.
+	// wg is the wait group that waits for all background tasks
+	// spawned by Put.
 	wg sync.WaitGroup
 }
 
@@ -253,8 +255,8 @@ func (m *manager) Wait() {
 }
 
 // manageArchives manages archived files in the dstDir.
-// It obtain archived files and apply maxHistory, maxAge and maxTotal restriction.
-// Files more than maxHistory, older than maxAge or larger than maxTotal will be removed.
+// It lists archived files and applies the maxHistory, maxAge and maxTotal limits.
+// Files beyond maxHistory, older than maxAge, or beyond maxTotal are removed.
 func (m *manager) manageArchives() *Error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -296,8 +298,8 @@ func (m *manager) manageArchives() *Error {
 	return nil
 }
 
-// archive archives files from srcDir to dstDir.
-// Gzip compression will be applied when configured.
+// archiveFiles moves files from srcDir to dstDir.
+// Files are compressed when compressLv is not zero.
 func (m *manager) archiveFiles() *Error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

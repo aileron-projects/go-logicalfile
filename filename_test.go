@@ -70,32 +70,32 @@ func TestListFiles(t *testing.T) {
 func TestReplaceFixedParams(t *testing.T) {
 	t.Parallel()
 	t.Run("hostname", func(t *testing.T) {
-		s := repalceFixedParams("%H")
+		s := replaceFixedParams("%H")
 		tester.AssertEqual(t, true, s != "" && s != "%H")
 	})
 	t.Run("user id", func(t *testing.T) {
-		s := repalceFixedParams("%U")
+		s := replaceFixedParams("%U")
 		tester.AssertEqual(t, true, s != "" && s != "%U")
 		v, err := strconv.ParseInt(s, 10, 64)
 		tester.AssertEqual(t, nil, err)
 		tester.AssertEqual(t, os.Getuid(), int(v))
 	})
 	t.Run("user group", func(t *testing.T) {
-		s := repalceFixedParams("%G")
+		s := replaceFixedParams("%G")
 		tester.AssertEqual(t, true, s != "" && s != "%G")
 		v, err := strconv.ParseInt(s, 10, 64)
 		tester.AssertEqual(t, nil, err)
 		tester.AssertEqual(t, os.Getgid(), int(v))
 	})
 	t.Run("pid", func(t *testing.T) {
-		s := repalceFixedParams("%p")
+		s := replaceFixedParams("%p")
 		tester.AssertEqual(t, true, s != "" && s != "%p")
 		v, err := strconv.ParseInt(s, 10, 64)
 		tester.AssertEqual(t, nil, err)
 		tester.AssertEqual(t, os.Getpid(), int(v))
 	})
 	t.Run("ppid", func(t *testing.T) {
-		s := repalceFixedParams("%P")
+		s := replaceFixedParams("%P")
 		tester.AssertEqual(t, true, s != "" && s != "%P")
 		v, err := strconv.ParseInt(s, 10, 64)
 		tester.AssertEqual(t, nil, err)

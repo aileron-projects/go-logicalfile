@@ -15,8 +15,8 @@ const (
 
 var (
 	ErrFileClosed = errors.New("go-logicalfile/logicalfile: file already closed")
-	ErrEmptyExt   = errors.New("go-logicalfile/logicalfile: file extension must no be empty")
-	ErrNilFunc    = errors.New("go-logicalfile/logicalfile: compression function must no be nil")
+	ErrEmptyExt   = errors.New("go-logicalfile/logicalfile: file extension must not be empty")
+	ErrNilFunc    = errors.New("go-logicalfile/logicalfile: compression function must not be nil")
 	ErrInplace    = errors.New("go-logicalfile/logicalfile: inplace compression is not supported")
 	ErrNilWriter  = errors.New("go-logicalfile/logicalfile: inner writer is nil. cannot write")
 )
@@ -26,7 +26,7 @@ type Error struct {
 	Inner  error  // Inner is the inner error.
 	Op     string // Op is the operation.
 	Msg    string // Msg is the error message.
-	Detail string // Details is the error detail.
+	Detail string // Detail is the error detail.
 }
 
 func (e *Error) Unwrap() error {

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// FileProvider provides file as io writer.
+// FileProvider provides physical files as [io.Writer].
 type FileProvider interface {
 	Put(io.Writer) error
 	Get() (io.Writer, int64, error)
@@ -18,21 +18,22 @@ type FileProvider interface {
 // FileConfig is the configuration for a logical file.
 // Use [NewFile] to create a new logical file.
 type FileConfig struct {
-	// ManagerConfig is the configuration of physical file manager.
+	// ManagerConfig is the configuration of the physical file manager.
 	ManagerConfig
-	// MaxBytes is the maximum size in bytes.
-	// Target writer will be renewed before exceeding the size.
-	// Zero or negative means no limit, or no writer rotation.
+	// MaxBytes is the maximum size in bytes of a single physical file.
+	// The physical file is rotated before a write would exceed the size.
+	// Zero means no limit, which means no size-based rotation.
 	MaxBytes uint64
-	// RotateAt optionally specifies the time to rotate.
-	// RotateAt can be used for rotating physical file .
-	// RotateAt must return the future time.
+	// RotateAt optionally returns the next time to rotate the physical file.
+	// It is called again after each rotation.
+	// RotateAt must return a time in the future.
 	RotateAt func() time.Time
-	// HandleError optionally handles errors occurred in a logical file.
+	// HandleError optionally handles errors that occur in the logical file.
+	// If nil, errors are written with log.Println.
 	HandleError func(error)
-	// Fallback is the function that called when writing to the
-	// current target io writer failed.
-	// If nil, os.Stderr.Write is used by default.
+	// Fallback is called with the data when writing to the
+	// current physical file fails.
+	// If nil, os.Stderr.Write is used.
 	Fallback func([]byte) (int, error)
 }
 
@@ -69,29 +70,27 @@ type File struct {
 	provider FileProvider
 	// writer is the current target writer.
 	writer io.Writer
-	// maxBytes is the maximum size in byte that can be written to the writer.
-	// writer will be renewed using the provider before exceeding the size.
-	// Zero or negative means no limit, or no writer rotation.
+	// maxBytes is the maximum size in bytes that can be written to the writer.
+	// The writer is renewed using the provider before exceeding the size.
+	// Zero means no limit, which means no size-based rotation.
 	maxBytes uint64
 	// curBytes is the current bytes written to the writer.
 	curBytes uint64
 	// rotateAt optionally specifies the time to rotate.
 	rotateAt func() time.Time
-	// handleError handles errors occurred in the file.
+	// handleError handles errors that occur in the file.
 	// handleError must not be nil.
 	handleError func(error)
-	// fallback is the hook function that will be called
-	// when physical file operation failed.
-	// onFallback will be called after fallback, from physical file to stderr,
-	// had been completed with non-nil error.
+	// fallback is called with the data when an operation
+	// on the physical file fails.
 	// fallback must not be nil.
 	fallback func([]byte) (int, error)
-	// closed will be closed when the file has closed by the Close.
-	// Once closed, the file must not be used any more.
+	// closed is closed when the file is closed by Close.
+	// Once closed, the file must not be used anymore.
 	closed chan struct{}
 }
 
-// Write writes the given data in to the file.
+// Write writes the given data to the file.
 // It will be immediately written to the underlying physical file.
 // Write implements [io.Writer.Write].
 // Write is safe for concurrent call.
@@ -124,8 +123,9 @@ func (f *File) Write(b []byte) (int, error) {
 	return n, nil
 }
 
-// Close closes the logical file.
-// Once Close is called, this file cannot be used to write.
+// Close closes the logical file and waits until
+// the archiving of physical files finishes.
+// Once Close is called, the file cannot be written to.
 // It returns nil when the file is already closed.
 func (f *File) Close() error {
 	f.mu.Lock()
@@ -167,8 +167,8 @@ func (f *File) cronRotate() {
 	}()
 }
 
-// Rotate renew the underlying writer which means file rotation.
-// Calling Rotate forces file rotation.
+// Rotate replaces the underlying physical file with a new one immediately.
+// The current physical file is archived.
 // It returns [ErrFileClosed] if the file has already been closed.
 func (f *File) Rotate() error {
 	f.mu.Lock()
