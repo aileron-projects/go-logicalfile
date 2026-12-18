@@ -66,6 +66,36 @@ func TestNewManager(t *testing.T) {
 		}
 		tester.AssertDeepEqual(t, want, got)
 	})
+	t.Run("config fields", func(t *testing.T) {
+		// All fields of ManagerConfig must be passed to the manager.
+		srcDir := t.TempDir()
+		dstDir := t.TempDir()
+		got, err := newManager(ManagerConfig{
+			MaxAge:        time.Hour,
+			MaxHistory:    3,
+			MaxTotalBytes: 1000,
+			UseParsedAge:  true,
+			CompressLv:    gzip.BestSpeed,
+			SrcDir:        srcDir,
+			DstDir:        dstDir,
+			Pattern:       "test.%Y%M%D.%i.log",
+			ActiveFile:    "test.log",
+		})
+		tester.AssertEqual(t, nil, err)
+		want := &manager{
+			maxAge:       time.Hour,
+			maxHistory:   3,
+			maxTotal:     1000,
+			useParsedAge: true,
+			compressLv:   gzip.BestSpeed,
+			srcDir:       srcDir,
+			dstDir:       dstDir,
+			pattern:      "test.%Y%M%D.%i.log",
+			activeFile:   "test.log",
+			activeFiles:  map[string]struct{}{},
+		}
+		tester.AssertDeepEqual(t, want, got)
+	})
 	t.Run("invalid format specifier", func(t *testing.T) {
 		_, err := newManager(ManagerConfig{
 			Pattern: "test.%x.log",

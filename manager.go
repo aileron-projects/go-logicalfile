@@ -121,15 +121,16 @@ func newManager(c ManagerConfig) (*manager, *Error) {
 		return nil, &Error{Inner: err, Op: OpNewManager, Msg: "failed to create destination directory"}
 	}
 	m := &manager{
-		maxAge:      c.MaxAge,
-		maxHistory:  c.MaxHistory,
-		maxTotal:    c.MaxTotalBytes,
-		compressLv:  c.CompressLv,
-		srcDir:      c.SrcDir,
-		dstDir:      c.DstDir,
-		pattern:     pattern,
-		activeFile:  activeFile,
-		activeFiles: map[string]struct{}{},
+		maxAge:       c.MaxAge,
+		maxHistory:   c.MaxHistory,
+		maxTotal:     c.MaxTotalBytes,
+		useParsedAge: c.UseParsedAge,
+		compressLv:   c.CompressLv,
+		srcDir:       c.SrcDir,
+		dstDir:       c.DstDir,
+		pattern:      pattern,
+		activeFile:   activeFile,
+		activeFiles:  map[string]struct{}{},
 	}
 	if err := m.manageArchives(); err != nil { // Manage archives to update the index.
 		return nil, err
