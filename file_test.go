@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -295,6 +296,39 @@ func TestFile_Close(t *testing.T) {
 // are passed to HandleError, and that Close does not deadlock even if
 // HandleError writes to the file itself, as log.Println does
 // when the file is used with log.SetOutput.
+// TestFile_sameArchiveNames checks that no data is lost when the file is
+// rotated more than once with the same archive name.
+// Archives with the same name get "_n" suffixes instead of overwriting.
+func TestFile_sameArchiveNames(t *testing.T) {
+	t.Parallel()
+	testCases := map[string]struct {
+		pattern, activeFile string
+	}{
+		"extension":                    {"test.%Y%M%D.log", ""},
+		"extension and active file":    {"test.%Y%M%D.log", "test.log"},
+		"no extension":                 {"test.%Y%M%D", ""}, // "_n" is added at the end.
+		"no extension and active file": {"test.%Y%M%D", "test.log"},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			f, err := NewFile(&FileConfig{
+				ManagerConfig: ManagerConfig{DstDir: dir, Pattern: tc.pattern, ActiveFile: tc.activeFile},
+				MaxBytes:      10,                               // Rotated at every write below.
+				HandleError:   func(err error) { t.Error(err) }, // No error is expected.
+			})
+			tester.AssertEqual(t, nil, err)
+			for range 10 {
+				_, _ = f.Write([]byte("12345678"))
+			}
+			tester.AssertEqual(t, nil, f.Close())
+			// All the written data remains.
+			got := strings.Join(readTestFiles(t, dir), "")
+			tester.AssertEqual(t, strings.Repeat("12345678", 10), got)
+		})
+	}
+}
+
 func TestFile_backgroundError(t *testing.T) {
 	t.Parallel()
 	srcDir := t.TempDir()

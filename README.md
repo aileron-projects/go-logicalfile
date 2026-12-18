@@ -104,6 +104,11 @@ SrcDir                         DstDir
 For example, `app.%Y%M%D.%i.log` generates `app.20250101.1.log`, `app.20250101.2.log`,
 and then `app.20250102.1.log` on the next day.
 
+Archived files are never overwritten. If an archived file with the same name already exists,
+`_n` (n = 1, 2, ...) is inserted before the extension. For example, `app.%Y%M%D.log` generates
+`app.20250101.log`, `app.20250101_1.log` and `app.20250101_2.log` when it is rotated three times in a day.
+Files with `_n` are also managed as archived files.
+
 `ActiveFile` accepts only the fixed-value specifiers (`%H`, `%U`, `%G`, `%p`, `%P`).
 Neither `Pattern` nor `ActiveFile` may contain directories.
 Times are formatted in the local timezone.
@@ -145,8 +150,9 @@ So copying or touching archives does not change the order.
 1. `%I`, when the pattern has `%I`.
 2. The time in the file name, when the pattern has `%u`, or all of `%Y`, `%M` and `%D`.
 3. `%i`, when the times in the file names are the same, or when the pattern has no date.
-4. The modification time.
-5. The file name.
+4. The number of `_n`. The file without `_n` is the oldest.
+5. The modification time.
+6. The file name.
 
 | Pattern             | Sorted by            |
 | :------------------ | :------------------- |

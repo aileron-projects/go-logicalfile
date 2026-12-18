@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,6 +131,14 @@ func TestNewManager(t *testing.T) {
 		want := &Error{Op: OpNewManager, Msg: "invalid pattern"}
 		tester.AssertEqualErr(t, want, err)
 	})
+	t.Run("internal format specifier", func(t *testing.T) {
+		// %_ is only for internal use.
+		_, err := newManager(ManagerConfig{
+			Pattern: "test%_.log",
+		})
+		want := &Error{Op: OpNewManager, Msg: "invalid pattern"}
+		tester.AssertEqualErr(t, want, err)
+	})
 	t.Run("src dir create error", func(t *testing.T) {
 		_, err := newManager(ManagerConfig{
 			SrcDir:  "src-\x00",
@@ -238,6 +247,34 @@ func TestManager_Get(t *testing.T) {
 
 func TestManager_Put(t *testing.T) {
 	t.Parallel()
+	t.Run("temporary file not overwritten", func(t *testing.T) {
+		// Temporary files that have not been archived yet must not be
+		// overwritten, for example when the file is rotated twice in a second.
+		// The temporary files for the next few seconds are created
+		// so that the test does not depend on the time of Put.
+		srcDir, dstDir := t.TempDir(), t.TempDir()
+		now := time.Now().Unix()
+		for i := range int64(4) {
+			writeTestFile(t, filepath.Join(srcDir, "test.log.tmp-"+strconv.FormatInt(now+i, 10)), "old")
+		}
+		m := &manager{
+			srcDir:      srcDir,
+			dstDir:      dstDir,
+			pattern:     "test.log",
+			activeFile:  "test.log",
+			activeFiles: map[string]struct{}{},
+			handleError: func(err error) { t.Error(err) }, // No error is expected.
+		}
+		w, _, err := m.Get()
+		tester.AssertEqual(t, nil, err)
+		_, _ = w.Write([]byte("new"))
+		tester.AssertEqual(t, nil, m.Put(w))
+		m.Wait()
+		// All the 5 files are archived with "_n" suffixes.
+		got := readTestFiles(t, dstDir)
+		slices.Sort(got)
+		tester.AssertDeepEqual(t, []string{"new", "old", "old", "old", "old"}, got)
+	})
 	t.Run("active name used", func(t *testing.T) {
 		tmp := t.TempDir()
 		m := &manager{
@@ -575,6 +612,30 @@ func TestManager_manageArchives(t *testing.T) {
 		archives := listTestFiles(t, dstDir)
 		tester.AssertDeepEqual(t, []string{"test.2.log", "test.3.log"}, archives)
 	})
+	t.Run("files with suffix", func(t *testing.T) {
+		// Archives with "_n" suffixes are also managed,
+		// including compressed ones whose "_n" is before ".log", not ".gz".
+		// The file with a larger number is newer.
+		for _, compressLv := range []int{0, gzip.BestSpeed} {
+			cmpExt := ""
+			if compressLv != 0 {
+				cmpExt = compressExt
+			}
+			dstDir := t.TempDir()
+			testFiles := []string{"test.20200101.log" + cmpExt, "test.20200101_1.log" + cmpExt, "test.20200101_2.log" + cmpExt}
+			createTestFiles(t, dstDir, testFiles)
+			m := &manager{
+				dstDir:     dstDir,
+				pattern:    "test.%Y%M%D.log",
+				compressLv: compressLv,
+				maxHistory: 2,
+			}
+			err := m.manageArchives()
+			tester.AssertEqual(t, (*Error)(nil), err)
+			archives := listTestFiles(t, dstDir)
+			tester.AssertDeepEqual(t, testFiles[1:], archives)
+		}
+	})
 	t.Run("compressed file", func(t *testing.T) {
 		dstDir := t.TempDir()
 		testFiles := []string{
@@ -853,6 +914,28 @@ func TestManager_archiveFiles(t *testing.T) {
 		err := m.archiveFiles()
 		tester.AssertEqualErr(t, &Error{Op: OpArchive}, err)
 	})
+	t.Run("same names", func(t *testing.T) {
+		// Archives with the same name get "_n" suffixes
+		// instead of overwriting the existing archives.
+		// The older file gets the smaller number.
+		srcDir, dstDir := t.TempDir(), t.TempDir()
+		writeTestFile(t, filepath.Join(dstDir, "test.20200101.log"), "existing")
+		writeTestFile(t, filepath.Join(srcDir, "test.20200101.log.tmp-200"), "newer")
+		writeTestFile(t, filepath.Join(srcDir, "test.20200101.log.tmp-100"), "older")
+		m := &manager{srcDir: srcDir, dstDir: dstDir, pattern: "test.%Y%M%D.log"}
+		tester.AssertEqual(t, (*Error)(nil), m.archiveFiles())
+		tester.AssertDeepEqual(t, []string{"test.20200101.log", "test.20200101_1.log", "test.20200101_2.log"}, listTestFiles(t, dstDir))
+		tester.AssertDeepEqual(t, []string{"existing", "older", "newer"}, readTestFiles(t, dstDir))
+	})
+	t.Run("same names, compression", func(t *testing.T) {
+		// "_n" is inserted before ".log", not before ".gz".
+		srcDir, dstDir := t.TempDir(), t.TempDir()
+		writeTestFile(t, filepath.Join(dstDir, "test.20200101.log.gz"), "existing")
+		writeTestFile(t, filepath.Join(srcDir, "test.20200101.log.tmp-100"), "new")
+		m := &manager{srcDir: srcDir, dstDir: dstDir, pattern: "test.%Y%M%D.log", compressLv: gzip.BestSpeed}
+		tester.AssertEqual(t, (*Error)(nil), m.archiveFiles())
+		tester.AssertDeepEqual(t, []string{"test.20200101.log.gz", "test.20200101_1.log.gz"}, listTestFiles(t, dstDir))
+	})
 }
 
 // TestManager_nextName checks the numbers of %I and %i.
@@ -947,6 +1030,29 @@ func listTestFiles(t *testing.T, dir string) []string {
 		files = append(files, entry.Name())
 	}
 	return files
+}
+
+// writeTestFile writes the content to a new file at the path.
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Error(err)
+	}
+}
+
+// readTestFiles returns the contents of all the files in the dir,
+// sorted by the file names.
+func readTestFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	contents := []string{}
+	for _, name := range listTestFiles(t, dir) {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Error(err)
+		}
+		contents = append(contents, string(b))
+	}
+	return contents
 }
 
 // assertFilePerm checks that the file at the path is created with [filePerm].

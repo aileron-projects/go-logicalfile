@@ -152,6 +152,11 @@ func TestListFiles_order(t *testing.T) {
 			pattern: "test.%h.%I.log",
 			files:   []string{"test.22.25.log", "test.00.3.log", "test.23.2.log", "test.22.1.log"},
 		},
+		"dup": {
+			// Archives with the same name get "_n" suffixes.
+			pattern: dupPattern("test.%Y-%M-%D.log"),
+			files:   []string{"test.2020-01-01_10.log", "test.2020-01-01_2.log", "test.2020-01-01_1.log", "test.2020-01-01.log"},
+		},
 		"date": {
 			pattern: "test.%Y-%M-%D.log",
 			files:   []string{"test.2020-01-03.log", "test.2020-01-02.log", "test.2020-01-01.log"},
@@ -237,6 +242,10 @@ func TestNewerFile(t *testing.T) {
 		"modification time wins over name": {
 			newer: &fileInfo{name: "a", modTime: mod2},
 			older: &fileInfo{name: "b", modTime: mod1},
+		},
+		"dup wins over modification time and name": {
+			newer: &fileInfo{name: "a", dup: 2, modTime: mod1},
+			older: &fileInfo{name: "b", dup: 1, modTime: mod2},
 		},
 		"name": {
 			// For example, "1" and "01" are the same index.
@@ -375,11 +384,60 @@ func TestParseFileName(t *testing.T) {
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			tm, serial, index, ok := parseFileName(tc.format, tc.str)
+			tm, serial, index, _, ok := parseFileName(tc.format, tc.str)
 			tester.AssertEqual(t, tc.t, tm)
 			tester.AssertEqual(t, tc.serial, serial)
 			tester.AssertEqual(t, tc.index, index)
 			tester.AssertEqual(t, tc.ok, ok)
+		})
+	}
+}
+
+// TestParseFileName_dup checks the optional "_n" suffix of %_.
+func TestParseFileName_dup(t *testing.T) {
+	t.Parallel()
+	testCases := map[string]struct {
+		format, str string
+		t           time.Time
+		dup         uint64
+		ok          bool
+	}{
+		"no suffix":    {"test%_.log", "test.log", time.Time{}, 0, true},
+		"suffix":       {"test%_.log", "test_3.log", time.Time{}, 3, true},
+		"no number":    {"test%_.log", "test_.log", time.Time{}, 0, false},
+		"not a number": {"test%_.log", "test_x.log", time.Time{}, 0, false},
+		"date":         {"test.%Y%M%D%_.log", "test.20250101_2.log", time.Date(2025, 1, 1, 0, 0, 0, 0, time.Local), 2, true},
+		"at the end":   {"test.%i%_", "test.5_2", time.Time{}, 2, true},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			tm, _, _, dup, ok := parseFileName(tc.format, tc.str)
+			tester.AssertEqual(t, tc.ok, ok)
+			if !tc.ok {
+				return
+			}
+			tester.AssertEqual(t, tc.t, tm)
+			tester.AssertEqual(t, tc.dup, dup)
+		})
+	}
+}
+
+func TestDupPatternAndName(t *testing.T) {
+	t.Parallel()
+	testCases := map[string]struct {
+		pattern, dupPattern string
+		name, dupName       string // dupName is the name with n=2.
+	}{
+		"extension":           {"test.%Y%M%D.log", "test.%Y%M%D%_.log", "test.20250101.log", "test.20250101_2.log"},
+		"no extension":        {"test", "test%_", "test", "test_2"},
+		"spec in extension":   {"test.%i", "test.%i%_", "test.5", "test.5_2"},
+		"index and extension": {"test.%i.log", "test.%i%_.log", "test.5.log", "test.5_2.log"},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			tester.AssertEqual(t, tc.dupPattern, dupPattern(tc.pattern))
+			tester.AssertEqual(t, tc.name, dupName(tc.name, tc.pattern, 0))
+			tester.AssertEqual(t, tc.dupName, dupName(tc.name, tc.pattern, 2))
 		})
 	}
 }

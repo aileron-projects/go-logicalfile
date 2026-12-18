@@ -20,12 +20,14 @@ type fileInfo struct {
 	age     time.Duration // age is the file age. It can be zero.
 	serial  uint64        // serial is the serial number of %I. It can be zero.
 	index   uint64        // index is the index number of %i. It can be zero.
+	dup     uint64        // dup is the number of the "_n" suffix. See [dupName]. It can be zero.
 }
 
 // listFiles returns the info of the files in the dir whose names
 // match the given pattern.
 // The pattern must be valid for [parseFileName].
 // It does not search sub-directories of the dir.
+// To also match the files with the "_n" suffix, use [dupPattern].
 // The returned slice is sorted from the newest file to the oldest.
 // See [newerFile] for the order.
 // Ages are calculated from the time parsed from the file names.
@@ -43,7 +45,7 @@ func listFiles(dir, pattern string, exclude func(*fileInfo) bool) ([]*fileInfo, 
 		if !entry.Type().IsRegular() || err != nil {
 			continue
 		}
-		created, serial, index, ok := parseFileName(pattern, entry.Name())
+		created, serial, index, dup, ok := parseFileName(pattern, entry.Name())
 		if !ok {
 			continue
 		}
@@ -60,6 +62,7 @@ func listFiles(dir, pattern string, exclude func(*fileInfo) bool) ([]*fileInfo, 
 			age:     age,
 			serial:  serial,
 			index:   index,
+			dup:     dup,
 		}
 		if exclude != nil && exclude(fileInfo) {
 			continue // excluded
@@ -82,8 +85,10 @@ func listFiles(dir, pattern string, exclude func(*fileInfo) bool) ([]*fileInfo, 
 //     That is, when the pattern has %u, or all of %Y, %M and %D.
 //  3. The index of %i, when the times in the file names are the same.
 //     The times are always the same (zero) when the pattern has no date.
-//  4. The last modification time.
-//  5. The file name, so that the order is always the same.
+//  4. The number of the "_n" suffix. See [dupName].
+//     The file with a larger number was archived later.
+//  5. The last modification time.
+//  6. The file name, so that the order is always the same.
 func newerFile(a, b *fileInfo) bool {
 	if a.serial != b.serial {
 		return a.serial > b.serial
@@ -97,6 +102,9 @@ func newerFile(a, b *fileInfo) bool {
 	// See [newManager].
 	if a.index != b.index {
 		return a.index > b.index
+	}
+	if a.dup != b.dup {
+		return a.dup > b.dup
 	}
 	if !a.modTime.Equal(b.modTime) {
 		return a.modTime.After(b.modTime)
@@ -168,6 +176,8 @@ func formatFileName(format string, t time.Time, serial, index uint64) (str strin
 		case 'i':
 			_, _ = fmt.Fprint(&builder, strconv.FormatUint(index, 10))
 		default:
+			// '%_' is also unsupported because it is only for parsing.
+			// See [dupPattern].
 			return "", false // Unsupported format specifier.
 		}
 	}
@@ -175,9 +185,9 @@ func formatFileName(format string, t time.Time, serial, index uint64) (str strin
 }
 
 // parseFileName parses the time and numbers from str using the format.
-// It returns the parsed time t, the serial number of %I and
-// the index of %i with true when str matches the format,
-// and false when it does not.
+// It returns the parsed time t, the serial number of %I,
+// the index of %i and the number of the "_n" suffix of %_ (see [dupPattern])
+// with true when str matches the format, and false when it does not.
 // Use [formatFileName] to generate file names that match the format.
 // The time zone of the parsed time is always [time.Local].
 // If the format contains both '%u' and other time specifiers,
@@ -199,14 +209,15 @@ func formatFileName(format string, t time.Time, serial, index uint64) (str strin
 //   - %u : Unix time in seconds, any number of digits. 0 <= unix
 //   - %I : serial number, any number of digits. 0 <= serial
 //   - %i : index, any number of digits. 0 <= index
-func parseFileName(format, str string) (t time.Time, serial, index uint64, ok bool) {
+//   - %_ : optional "_n" suffix, any number of digits. 0 <= n. Internal use only.
+func parseFileName(format, str string) (t time.Time, serial, index, dup uint64, ok bool) {
 	var prefix string
 	var char byte
 	var year, month, day, hour, minute, second, unix uint64
 	for format != "" {
 		prefix, format, char = scanFormat(format)
 		if !strings.HasPrefix(str, prefix) {
-			return time.Time{}, 0, 0, false
+			return time.Time{}, 0, 0, 0, false
 		}
 		str = strings.TrimPrefix(str, prefix)
 		if char == 0x00 {
@@ -232,22 +243,63 @@ func parseFileName(format, str string) (t time.Time, serial, index uint64, ok bo
 			serial, str, ok = scanNumber(str, -1) // Free digits.
 		case 'i':
 			index, str, ok = scanNumber(str, -1) // Free digits.
+		case '_':
+			ok = true // The suffix is optional.
+			if rest, found := strings.CutPrefix(str, "_"); found {
+				if n, rest, numOK := scanNumber(rest, -1); numOK {
+					dup, str = n, rest
+				}
+			}
 		default:
 			ok = false // Unsupported format specifier.
 		}
 		if !ok {
-			return time.Time{}, 0, 0, false
+			return time.Time{}, 0, 0, 0, false
 		}
 	}
 	if month > 12 || day > 31 || hour > 23 || minute > 59 || second > 59 {
-		return time.Time{}, 0, 0, false // Invalid number.
+		return time.Time{}, 0, 0, 0, false // Invalid number.
 	}
 	if unix > 0 {
 		t = time.Unix(int64(unix), 0)
 	} else if year > 0 && month > 0 && day > 0 {
 		t = time.Date(int(year), time.Month(month), int(day), int(hour), int(minute), int(second), 0, time.Local)
 	}
-	return t, serial, index, str == "" && format == ""
+	return t, serial, index, dup, str == "" && format == ""
+}
+
+// splitExt splits the pattern into the base and the extension.
+// The extension is the one returned by [filepath.Ext].
+// It is empty when it contains format specifiers,
+// for example ".%i" of "app.%i".
+func splitExt(pattern string) (base, ext string) {
+	ext = filepath.Ext(pattern)
+	if strings.Contains(ext, "%") {
+		return pattern, ""
+	}
+	return strings.TrimSuffix(pattern, ext), ext
+}
+
+// dupPattern returns the pattern that also matches the file names
+// returned by [dupName]. It inserts "%_" before the extension.
+// For example, it returns "app.%Y%M%D%_.log" for "app.%Y%M%D.log".
+func dupPattern(pattern string) string {
+	base, ext := splitExt(pattern)
+	return base + "%_" + ext
+}
+
+// dupName returns the name with the "_n" suffix inserted before the extension
+// of the pattern. The name must be generated from the pattern.
+// It is used to avoid overwriting existing archived files.
+// For example, it returns "app.20250101_2.log" for "app.20250101.log"
+// with the pattern "app.%Y%M%D.log" and n=2.
+// It returns the name as is when n is zero.
+func dupName(name, pattern string, n uint64) string {
+	if n == 0 {
+		return name
+	}
+	_, ext := splitExt(pattern)
+	return strings.TrimSuffix(name, ext) + "_" + strconv.FormatUint(n, 10) + ext
 }
 
 // specifiers returns all the format specifiers in the format.
