@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -173,6 +174,7 @@ func TestManager_Put(t *testing.T) {
 			pattern:     "test.%i.log",
 			activeFile:  "test.log",
 			activeFiles: map[string]struct{}{},
+			handleError: func(err error) { t.Error(err) }, // No error is expected.
 		}
 		w, _, err := m.Get()
 		tester.AssertEqual(t, nil, err)
@@ -191,6 +193,7 @@ func TestManager_Put(t *testing.T) {
 			dstDir:      tmp,
 			pattern:     "test.%i.log",
 			activeFiles: map[string]struct{}{},
+			handleError: func(err error) { t.Error(err) }, // No error is expected.
 		}
 		w, _, err := m.Get()
 		tester.AssertEqual(t, nil, err)
@@ -202,6 +205,39 @@ func TestManager_Put(t *testing.T) {
 		_, err = os.Stat(filepath.Join(tmp, "test.1.log"))
 		tester.AssertEqual(t, nil, err)
 	})
+	t.Run("background error", func(t *testing.T) {
+		// Errors in the background tasks spawned by Put
+		// must be passed to handleError instead of being ignored.
+		srcDir := t.TempDir()
+		dstDir := filepath.Join(t.TempDir(), "dst")
+		var mu sync.Mutex
+		var errs []error
+		m := &manager{
+			srcDir:      srcDir,
+			dstDir:      dstDir, // Does not exist, so archiving fails.
+			pattern:     "test.%i.log",
+			activeFile:  "test.log",
+			activeFiles: map[string]struct{}{},
+			handleError: func(err error) {
+				mu.Lock()
+				defer mu.Unlock()
+				errs = append(errs, err)
+			},
+		}
+		w, _, err := m.Get()
+		tester.AssertEqual(t, nil, err)
+		err = m.Put(w)
+		tester.AssertEqual(t, nil, err) // Put itself succeeds.
+		m.Wait()
+
+		mu.Lock()
+		defer mu.Unlock()
+		// archiveFiles fails to move the file to dstDir,
+		// and manageArchives fails to list the files in dstDir.
+		tester.AssertEqual(t, 2, len(errs))
+		tester.AssertEqual(t, OpArchive, errs[0].(*Error).Op)
+		tester.AssertEqual(t, OpListFiles, errs[1].(*Error).Op)
+	})
 	t.Run("close error", func(t *testing.T) {
 		tmp := t.TempDir()
 		m := &manager{
@@ -209,6 +245,7 @@ func TestManager_Put(t *testing.T) {
 			dstDir:      tmp,
 			pattern:     "test.%i.log",
 			activeFiles: map[string]struct{}{},
+			handleError: func(err error) { t.Error(err) }, // No error is expected.
 		}
 		w, _, err := m.Get()
 		tester.AssertEqual(t, nil, err)

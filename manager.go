@@ -197,6 +197,11 @@ type manager struct {
 	// wg is the wait group that waits for all background tasks
 	// spawned by Put.
 	wg sync.WaitGroup
+	// handleError handles errors that occur
+	// in the background tasks spawned by Put.
+	// It is set by [NewFile].
+	// handleError must not be nil.
+	handleError func(error)
 }
 
 func (m *manager) Get() (io.Writer, int64, error) {
@@ -242,10 +247,16 @@ func (m *manager) Put(w io.Writer) error {
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		err := m.archiveFiles()
-		_ = err
-		err = m.manageArchives()
-		_ = err
+		// Errors cannot be returned from the background task,
+		// so they are passed to handleError.
+		// archiveFiles and manageArchives return *Error, so check them
+		// before converting them to error to avoid non-nil interfaces.
+		if err := m.archiveFiles(); err != nil {
+			m.handleError(err)
+		}
+		if err := m.manageArchives(); err != nil {
+			m.handleError(err)
+		}
 	}()
 	return nil
 }
