@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/aileron-projects/go-tester"
@@ -55,6 +56,95 @@ func TestGzipCompressFile(t *testing.T) {
 			}
 			bb, _ := io.ReadAll(r)
 			tester.AssertEqual(t, "testdata", string(bb))
+		})
+	}
+}
+
+// errFailingFile is the error that failingFile returns from the method
+// configured to fail. Tests check it with errors.Is to make sure that
+// gzipCompressFileWith returns the error as it is.
+var errFailingFile = errors.New("failing file: intended error")
+
+// failingFile is a dst file for gzipCompressFileWith that fails on purpose.
+// It writes to a real file so that tests can check that the file is removed.
+type failingFile struct {
+	*os.File
+	failWriteAt int  // Write fails from the n-th call (1-based). Zero means never.
+	failSync    bool // Sync fails if true.
+	failClose   bool // Close fails if true. The real file is closed anyway.
+	writes      int  // writes is the number of Write calls.
+}
+
+func (f *failingFile) Write(b []byte) (int, error) {
+	f.writes++
+	if f.failWriteAt > 0 && f.writes >= f.failWriteAt {
+		return 0, errFailingFile
+	}
+	return f.File.Write(b)
+}
+
+func (f *failingFile) Sync() error {
+	if f.failSync {
+		return errFailingFile
+	}
+	return f.File.Sync()
+}
+
+func (f *failingFile) Close() error {
+	err := f.File.Close()
+	if f.failClose {
+		return errFailingFile
+	}
+	return err
+}
+
+// TestGzipCompressFile_dstError checks that no data is lost
+// when writing the dst file fails, for example because the disk is full.
+// In every case, gzipCompressFileWith must return the error,
+// keep the src file and remove the incomplete dst file.
+func TestGzipCompressFile_dstError(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]*failingFile{
+		// The gzip writer writes the header at the first Write,
+		// so the error is returned while io.CopyBuffer is running.
+		"fail at write": {failWriteAt: 1},
+		// The small src data stays in the buffer of the gzip writer during the copy.
+		// Only the header is written (1st Write). The data and the footer are
+		// written when gw.Close() flushes them (2nd Write), which fails.
+		"fail at gzip close": {failWriteAt: 2},
+		// The data is written but cannot be flushed to the disk.
+		"fail at sync": {failSync: true},
+		// The data is written but closing dst fails.
+		"fail at close": {failClose: true},
+	}
+	for name, ff := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tmp := t.TempDir()
+			src := filepath.Join(tmp, "test.log")
+			dst := filepath.Join(tmp, "test.log.gz")
+			tester.AssertEqual(t, nil, os.WriteFile(src, []byte("testdata"), 0o600))
+
+			// Create the real dst file and wrap it with failingFile.
+			create := func(name string) (writeSyncCloser, error) {
+				f, err := createFile(name)
+				if err != nil {
+					return nil, err
+				}
+				ff.File = f.(*os.File)
+				return ff, nil
+			}
+			err := gzipCompressFileWith(src, dst, gzip.BestSpeed, create)
+			tester.AssertEqual(t, true, errors.Is(err, errFailingFile))
+
+			// src must be kept with its content, so that it can be archived again later.
+			b, err := os.ReadFile(src)
+			tester.AssertEqual(t, nil, err)
+			tester.AssertEqual(t, "testdata", string(b))
+			// The incomplete dst must be removed, so that a broken archive is not left.
+			_, err = os.Stat(dst)
+			tester.AssertEqual(t, true, os.IsNotExist(err))
 		})
 	}
 }
