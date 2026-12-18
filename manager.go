@@ -31,14 +31,10 @@ type ManagerConfig struct {
 	MaxTotalBytes uint64
 	// UseParsedAge, if true, calculates file ages from the time
 	// parsed from archived file names.
-	// Note that Pattern must contain time specifiers.
-	// Missing time components are initialized to their minimum values.
-	// If %Y is not in the Pattern, it will be 1.
-	// If %M is not in the Pattern, it will be 1 (January).
-	// If %D is not in the Pattern, it will be 1.
-	// If %h is not in the Pattern, it will be 00.
-	// If %m is not in the Pattern, it will be 00.
-	// If %s is not in the Pattern, it will be 00.
+	// The time is parsed from %u, or from %Y, %M and %D.
+	// If %h, %m or %s is not in the Pattern, it is treated as 00.
+	// If the Pattern contains neither %u nor all of %Y, %M and %D,
+	// the last modification time is used as if UseParsedAge were false.
 	UseParsedAge bool
 	// CompressLv specifies the compression level.
 	// Zero means no compression.
