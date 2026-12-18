@@ -44,7 +44,9 @@ func copyAndRemove(src, dst string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer srcFile.Close()
+	// Close src if returning early. On success, src has already been closed
+	// below and closing it again only returns an error, which is ignored.
+	defer func() { _ = srcFile.Close() }()
 
 	dstFile, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, filePerm)
 	if err != nil {
