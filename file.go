@@ -51,6 +51,7 @@ func NewFile(c *FileConfig) (*File, error) {
 	if fb := c.Fallback; fb != nil {
 		fallback = fb
 	}
+	m.handleError = handleError // Report errors in the background archiving.
 	f := &File{
 		provider:    m,
 		maxBytes:    c.MaxBytes,
@@ -129,22 +130,28 @@ func (f *File) Write(b []byte) (int, error) {
 // It returns nil when the file is already closed.
 func (f *File) Close() error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	select {
 	case <-f.closed:
+		f.mu.Unlock()
 		return nil // already closed
 	default:
 		close(f.closed)
 	}
-	defer f.provider.Wait() // Block until the archiving finishes.
-
 	put := f.writer // return the writer
 	f.writer = nil  // reset
 	f.curBytes = 0  // reset
+	var err error
 	if put != nil {
-		return f.provider.Put(put)
+		err = f.provider.Put(put)
 	}
-	return nil
+	f.mu.Unlock()
+
+	// Wait for the archiving to finish without holding f.mu.
+	// Errors in the archiving are passed to handleError, which may write
+	// to this file, for example when the file is used with log.SetOutput.
+	// Such a write would block forever if f.mu were held here.
+	f.provider.Wait()
+	return err
 }
 
 func (f *File) cronRotate() {

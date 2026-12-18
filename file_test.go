@@ -3,7 +3,11 @@ package logicalfile
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,7 +16,7 @@ import (
 
 func TestNewFile(t *testing.T) {
 	t.Parallel()
-	t.Run("manger creation fails", func(t *testing.T) {
+	t.Run("manager creation fails", func(t *testing.T) {
 		_, err := NewFile(&FileConfig{
 			SrcDir:  t.TempDir(),
 			DstDir:  t.TempDir(),
@@ -267,6 +271,53 @@ func TestFile_Close(t *testing.T) {
 		err = f.Close()
 		tester.AssertEqual(t, nil, err)
 	})
+}
+
+// TestFile_backgroundError checks that errors in the background archiving
+// are passed to HandleError, and that Close does not deadlock even if
+// HandleError writes to the file itself, as log.Println does
+// when the file is used with log.SetOutput.
+func TestFile_backgroundError(t *testing.T) {
+	t.Parallel()
+	srcDir := t.TempDir()
+	dstDir := filepath.Join(t.TempDir(), "dst")
+
+	var f *File
+	var mu sync.Mutex
+	var errs []error
+	f, err := NewFile(&FileConfig{
+		ManagerConfig: ManagerConfig{
+			SrcDir:     srcDir,
+			DstDir:     dstDir,
+			ActiveFile: "test.log",
+			Pattern:    "test.%i.log",
+		},
+		HandleError: func(err error) {
+			mu.Lock()
+			errs = append(errs, err)
+			mu.Unlock()
+			fmt.Fprintln(f, err) // Write to the file itself like log.Println.
+		},
+	})
+	tester.AssertEqual(t, nil, err)
+	// Remove dstDir, which was created by NewFile,
+	// so that the archiving in Close fails.
+	tester.AssertEqual(t, nil, os.RemoveAll(dstDir))
+	_, err = f.Write([]byte("test"))
+	tester.AssertEqual(t, nil, err)
+
+	done := make(chan error)
+	go func() { done <- f.Close() }()
+	select {
+	case err := <-done:
+		tester.AssertEqual(t, nil, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return (deadlock)")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	tester.AssertEqual(t, 2, len(errs)) // archiveFiles and manageArchives.
 }
 
 func TestFile_Rotate(t *testing.T) {
