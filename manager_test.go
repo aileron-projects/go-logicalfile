@@ -179,6 +179,21 @@ func TestManager_Get(t *testing.T) {
 		tester.AssertEqual(t, filepath.Join(srcDir, "archive.1.log"), f.Name())
 		f.Close()
 	})
+	t.Run("file permission", func(t *testing.T) {
+		// The active file must not have the execute bits.
+		tmp := t.TempDir()
+		m := &manager{
+			srcDir:      tmp,
+			dstDir:      tmp,
+			pattern:     "test.%i.log",
+			activeFile:  "test.log",
+			activeFiles: map[string]struct{}{},
+		}
+		w, _, err := m.Get()
+		tester.AssertEqual(t, nil, err)
+		defer func() { _ = w.(*os.File).Close() }()
+		assertFilePerm(t, filepath.Join(tmp, "test.log"))
+	})
 	t.Run("open file error", func(t *testing.T) {
 		tmp := t.TempDir()
 		srcDir, dstDir := filepath.Join(tmp, "src"), filepath.Join(tmp, "dst")
@@ -785,4 +800,16 @@ func listTestFiles(t *testing.T, dir string) []string {
 		files = append(files, entry.Name())
 	}
 	return files
+}
+
+// assertFilePerm checks that the file at the path is created with [filePerm].
+// The actual permission depends on the umask, so only the execute bits
+// and the read/write bits of the owner are checked.
+func assertFilePerm(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	tester.AssertEqual(t, nil, err)
+	perm := info.Mode().Perm()
+	tester.AssertEqual(t, os.FileMode(0), perm&0o111)     // No execute bits.
+	tester.AssertEqual(t, os.FileMode(0o600), perm&0o600) // The owner can read and write.
 }

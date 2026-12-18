@@ -31,7 +31,7 @@ func moveFileWith(src, dst string, rename func(src, dst string) error) error {
 }
 
 // copyAndRemove copies the src file to dst and removes src.
-// dst is created with [os.ModePerm] and the umask, in the same way as
+// dst is created with [filePerm] and the umask, in the same way as
 // the other files that this package creates.
 // If dst already exists, it is overwritten as [os.Rename] does.
 //
@@ -48,7 +48,7 @@ func copyAndRemove(src, dst string) (err error) {
 	// below and closing it again only returns an error, which is ignored.
 	defer func() { _ = srcFile.Close() }()
 
-	dstFile, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.ModePerm)
+	dstFile, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, filePerm)
 	if err != nil {
 		return err
 	}

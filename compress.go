@@ -42,7 +42,7 @@ type writeSyncCloser interface {
 // If the file already exists, it is truncated.
 // It is the create function that [gzipCompressFile] passes to [gzipCompressFileWith].
 func createFile(name string) (writeSyncCloser, error) {
-	return os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.ModePerm)
+	return os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, filePerm)
 }
 
 // gzipCompressFileWith is the same as [gzipCompressFile]

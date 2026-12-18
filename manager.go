@@ -14,6 +14,16 @@ import (
 	"time"
 )
 
+// filePerm is the permission for the files that this package creates:
+// active files and archived files.
+// The umask is applied to it, as [os.Create] does.
+// So the actual permission is decided by the OS, for example 0644 with umask 022.
+// The execute bits are not set because log files are not executable.
+//
+// Directories are created with [os.ModePerm] and the umask,
+// because the execute bit is needed to access files in them.
+const filePerm os.FileMode = 0o666
+
 // ManagerConfig is the configuration for the physical file manager.
 type ManagerConfig struct {
 	// MaxAge is the maximum age of archived files to keep.
@@ -211,7 +221,7 @@ func (m *manager) Get() (io.Writer, int64, error) {
 		name, _ := formatFileName(m.pattern, time.Now(), m.index.Add(1))
 		path = filepath.Join(m.srcDir, name)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, os.ModePerm)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, filePerm)
 	if err != nil {
 		return nil, 0, err
 	}
