@@ -50,7 +50,7 @@ func TestListFiles(t *testing.T) {
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			files, err := listFiles(tc.dir, tc.pattern, true, nil)
+			files, err := listFiles(tc.dir, tc.pattern, nil)
 			if tc.err != nil {
 				// Currently we only check if the error is nil or not because the PathError
 				// contains platform dependent errors.
@@ -69,9 +69,8 @@ func TestListFiles(t *testing.T) {
 }
 
 // TestListFiles_age checks which time is used to calculate file ages.
-// The time parsed from the file name is used only when parsedAge is true
-// and the pattern has a date (%u, or all of %Y, %M and %D).
-// Otherwise, the last modification time is used.
+// The time parsed from the file name is used when the pattern has
+// %u, or all of %Y, %M and %D. Otherwise, the last modification time is used.
 //
 // The test files are in testdata/listfiles/ with the "age-" prefix.
 // Their modification time is the time when they were checked out,
@@ -84,18 +83,15 @@ func TestListFiles_age(t *testing.T) {
 
 	testCases := map[string]struct {
 		file, pattern string
-		parsedAge     bool
 		useModTime    bool      // If true, the age must be calculated from the modification time.
 		parsed        time.Time // The parsed time that the age must be calculated from if useModTime is false.
 	}{
-		"parsedAge with date":          {file: "age-date.2020-01-01.txt", pattern: "age-date.%Y-%M-%D.txt", parsedAge: true, parsed: parsed},
-		"parsedAge with unix":          {file: "age-unix.1577836800.txt", pattern: "age-unix.%u.txt", parsedAge: true, parsed: time.Unix(1577836800, 0)},
-		"parsedAge missing time is 00": {file: "age-hour.2020-01-01-10.txt", pattern: "age-hour.%Y-%M-%D-%h.txt", parsedAge: true, parsed: parsed.Add(10 * time.Hour)},
-		"parsedAge without date":       {file: "age-nodate.10-20-30.txt", pattern: "age-nodate.%h-%m-%s.txt", parsedAge: true, useModTime: true},
-		"parsedAge without day":        {file: "age-noday.2020-01.txt", pattern: "age-noday.%Y-%M.txt", parsedAge: true, useModTime: true},
-		"parsedAge without time spec":  {file: "age-index.1.txt", pattern: "age-index.%i.txt", parsedAge: true, useModTime: true},
-		"no parsedAge with date":       {file: "age-date.2020-01-01.txt", pattern: "age-date.%Y-%M-%D.txt", parsedAge: false, useModTime: true},
-		"no parsedAge without date":    {file: "age-nodate.10-20-30.txt", pattern: "age-nodate.%h-%m-%s.txt", parsedAge: false, useModTime: true},
+		"unix":               {file: "age-unix.1577836800.txt", pattern: "age-unix.%u.txt", parsed: time.Unix(1577836800, 0)},
+		"date":               {file: "age-date.2020-01-01.txt", pattern: "age-date.%Y-%M-%D.txt", parsed: parsed},
+		"missing time is 00": {file: "age-hour.2020-01-01-10.txt", pattern: "age-hour.%Y-%M-%D-%h.txt", parsed: parsed.Add(10 * time.Hour)},
+		"without date":       {file: "age-nodate.10-20-30.txt", pattern: "age-nodate.%h-%m-%s.txt", useModTime: true},
+		"without day":        {file: "age-noday.2020-01.txt", pattern: "age-noday.%Y-%M.txt", useModTime: true},
+		"without time":       {file: "age-index.1.txt", pattern: "age-index.%i.txt", useModTime: true},
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
@@ -108,7 +104,7 @@ func TestListFiles_age(t *testing.T) {
 			}
 
 			before := time.Now()
-			files, err := listFiles(dir, tc.pattern, tc.parsedAge, nil)
+			files, err := listFiles(dir, tc.pattern, nil)
 			after := time.Now()
 			tester.AssertEqual(t, (*Error)(nil), err)
 			tester.AssertEqual(t, 1, len(files))
@@ -117,6 +113,141 @@ func TestListFiles_age(t *testing.T) {
 			// which is between before and after.
 			age := files[0].age
 			tester.AssertEqual(t, true, before.Sub(want) <= age && age <= after.Sub(want))
+		})
+	}
+}
+
+// TestListFiles_order checks the order of the files returned by listFiles.
+// See newerFile for the order.
+// The modification times are set in the reverse order of the names
+// unless modOrder is true, so that the test fails if the modification
+// time is used when the names can decide the order.
+//
+// The test files are created in a temporary directory because their
+// modification times must be set, which git does not keep.
+func TestListFiles_order(t *testing.T) {
+	t.Parallel()
+	testCases := map[string]struct {
+		pattern  string
+		files    []string // From the newest to the oldest.
+		modOrder bool     // If true, the modification times are in the same order as files.
+	}{
+		"index": {
+			pattern: "test.%i.log",
+			files:   []string{"test.10.log", "test.9.log", "test.1.log"},
+		},
+		"serial": {
+			pattern: "test.%I.log",
+			files:   []string{"test.10.log", "test.9.log", "test.1.log"},
+		},
+		"serial before date": {
+			// %I is used even if the dates are in the reverse order,
+			// for example because the clock went back.
+			pattern: "test.%Y%M%D.%I.log",
+			files:   []string{"test.20200101.3.log", "test.20200102.2.log", "test.20200103.1.log"},
+		},
+		"time without date": {
+			// %i is replaced with %I by newManager for this kind of pattern.
+			// %I decides the order even after the time goes around a day.
+			pattern: "test.%h.%I.log",
+			files:   []string{"test.22.25.log", "test.00.3.log", "test.23.2.log", "test.22.1.log"},
+		},
+		"date": {
+			pattern: "test.%Y-%M-%D.log",
+			files:   []string{"test.2020-01-03.log", "test.2020-01-02.log", "test.2020-01-01.log"},
+		},
+		"date and time": {
+			pattern: "test.%Y%M%D-%h%m%s.log",
+			files:   []string{"test.20200101-000002.log", "test.20200101-000001.log", "test.20200101-000000.log"},
+		},
+		"unix": {
+			pattern: "test.%u.log",
+			files:   []string{"test.1800000100.log", "test.1800000010.log", "test.1800000000.log"},
+		},
+		"date then index": {
+			// %i is compared only when the dates are the same.
+			pattern: "test.%Y-%M-%D.%i.log",
+			files:   []string{"test.2020-01-02.1.log", "test.2020-01-01.3.log", "test.2020-01-01.2.log"},
+		},
+		"unix then index": {
+			pattern: "test.%u.%i.log",
+			files:   []string{"test.1800000001.1.log", "test.1800000000.3.log", "test.1800000000.2.log"},
+		},
+		"same numbers": {
+			// "1" and "01" are the same index, so the modification time decides.
+			pattern:  "test.%i.log",
+			files:    []string{"test.01.log", "test.1.log"},
+			modOrder: true,
+		},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			now := time.Now()
+			for i, file := range tc.files {
+				path := filepath.Join(dir, file)
+				tester.AssertEqual(t, nil, os.WriteFile(path, []byte("test"), 0o600))
+				modTime := now.Add(time.Duration(i) * time.Hour) // The first file is the oldest.
+				if tc.modOrder {
+					modTime = now.Add(-time.Duration(i) * time.Hour) // The first file is the newest.
+				}
+				tester.AssertEqual(t, nil, os.Chtimes(path, modTime, modTime))
+			}
+			files, err := listFiles(dir, tc.pattern, nil)
+			tester.AssertEqual(t, (*Error)(nil), err)
+			names := make([]string, 0, len(files))
+			for _, f := range files {
+				names = append(names, f.name)
+			}
+			tester.AssertDeepEqual(t, tc.files, names)
+		})
+	}
+}
+
+// TestNewerFile checks the order of the rules in newerFile.
+// In each case, newer must be newer than older.
+// Each case makes the higher rule decide the order against the lower rules,
+// so the test fails if the rules are applied in a different order.
+func TestNewerFile(t *testing.T) {
+	t.Parallel()
+	day1 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.Local)
+	day2 := time.Date(2020, 1, 2, 0, 0, 0, 0, time.Local)
+	mod1 := time.Unix(1000, 0)
+	mod2 := time.Unix(2000, 0)
+	testCases := map[string]struct {
+		newer, older *fileInfo
+	}{
+		"serial wins over time, index, modification time and name": {
+			newer: &fileInfo{name: "a", serial: 2, created: day1, index: 1, modTime: mod1},
+			older: &fileInfo{name: "b", serial: 1, created: day2, index: 2, modTime: mod2},
+		},
+		"time wins over index, modification time and name": {
+			newer: &fileInfo{name: "a", created: day2, index: 1, modTime: mod1},
+			older: &fileInfo{name: "b", created: day1, index: 2, modTime: mod2},
+		},
+		"index wins over modification time and name, same time": {
+			newer: &fileInfo{name: "a", created: day1, index: 2, modTime: mod1},
+			older: &fileInfo{name: "b", created: day1, index: 1, modTime: mod2},
+		},
+		"index wins over modification time and name, no time": {
+			newer: &fileInfo{name: "a", index: 2, modTime: mod1},
+			older: &fileInfo{name: "b", index: 1, modTime: mod2},
+		},
+		"modification time wins over name": {
+			newer: &fileInfo{name: "a", modTime: mod2},
+			older: &fileInfo{name: "b", modTime: mod1},
+		},
+		"name": {
+			// For example, "1" and "01" are the same index.
+			newer: &fileInfo{name: "test.1.log", index: 1, modTime: mod1},
+			older: &fileInfo{name: "test.01.log", index: 1, modTime: mod1},
+		},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			tester.AssertEqual(t, true, newerFile(tc.newer, tc.older))
+			tester.AssertEqual(t, false, newerFile(tc.older, tc.newer))
 		})
 	}
 }
@@ -249,6 +380,24 @@ func TestParseFileName(t *testing.T) {
 			tester.AssertEqual(t, tc.serial, serial)
 			tester.AssertEqual(t, tc.index, index)
 			tester.AssertEqual(t, tc.ok, ok)
+		})
+	}
+}
+
+func TestSpecifiers(t *testing.T) {
+	t.Parallel()
+	testCases := map[string]struct {
+		format, want string
+	}{
+		"empty":      {"", ""},
+		"no spec":    {"test.log", ""},
+		"one":        {"test.%i.log", "i"},
+		"many":       {"test.%Y%M%D.%I.%i.log", "YMDIi"},
+		"trailing %": {"test%", ""},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			tester.AssertEqual(t, tc.want, specifiers(tc.format))
 		})
 	}
 }

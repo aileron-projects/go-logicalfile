@@ -67,6 +67,33 @@ func TestNewManager(t *testing.T) {
 		want.lastTime = got.lastTime // lastTime is the current time.
 		tester.AssertDeepEqual(t, want, got)
 	})
+	t.Run("pattern", func(t *testing.T) {
+		// ".%i" is inserted when no time or index specifier is found.
+		// %i is replaced with %I when the pattern has a time but no date.
+		testCases := map[string]struct {
+			pattern, want string
+		}{
+			"no spec":             {"test.log", "test.%i.log"},
+			"fixed values only":   {"test.%p.log", "test." + strconv.Itoa(os.Getpid()) + ".%i.log"},
+			"index":               {"test.%i.log", "test.%i.log"},
+			"serial":              {"test.%I.log", "test.%I.log"},
+			"date and index":      {"test.%Y%M%D.%i.log", "test.%Y%M%D.%i.log"},
+			"date time and index": {"test.%Y%M%D%h%m%s.%i.log", "test.%Y%M%D%h%m%s.%i.log"},
+			"unix and index":      {"test.%u.%i.log", "test.%u.%i.log"},
+			"unix and hour":       {"test.%h.%u.%i.log", "test.%h.%u.%i.log"},
+			"time and index":      {"test.%h%m.%i.log", "test.%h%m.%I.log"},
+			"no year and index":   {"test.%M%D.%i.log", "test.%M%D.%I.log"},
+			"time only":           {"test.%h%m.log", "test.%h%m.log"},
+			"time and both":       {"test.%h.%I.%i.log", "test.%h.%I.%i.log"},
+		}
+		for name, tc := range testCases {
+			t.Run(name, func(t *testing.T) {
+				got, err := newManager(ManagerConfig{DstDir: t.TempDir(), Pattern: tc.pattern})
+				tester.AssertEqual(t, nil, err)
+				tester.AssertEqual(t, tc.want, got.pattern)
+			})
+		}
+	})
 	t.Run("config fields", func(t *testing.T) {
 		// All fields of ManagerConfig must be passed to the manager.
 		srcDir := t.TempDir()
@@ -75,7 +102,6 @@ func TestNewManager(t *testing.T) {
 			MaxAge:        time.Hour,
 			MaxHistory:    3,
 			MaxTotalBytes: 1000,
-			UseParsedAge:  true,
 			CompressLv:    gzip.BestSpeed,
 			SrcDir:        srcDir,
 			DstDir:        dstDir,
@@ -84,16 +110,15 @@ func TestNewManager(t *testing.T) {
 		})
 		tester.AssertEqual(t, nil, err)
 		want := &manager{
-			maxAge:       time.Hour,
-			maxHistory:   3,
-			maxTotal:     1000,
-			useParsedAge: true,
-			compressLv:   gzip.BestSpeed,
-			srcDir:       srcDir,
-			dstDir:       dstDir,
-			pattern:      "test.%Y%M%D.%i.log",
-			activeFile:   "test.log",
-			activeFiles:  map[string]struct{}{},
+			maxAge:      time.Hour,
+			maxHistory:  3,
+			maxTotal:    1000,
+			compressLv:  gzip.BestSpeed,
+			srcDir:      srcDir,
+			dstDir:      dstDir,
+			pattern:     "test.%Y%M%D.%i.log",
+			activeFile:  "test.log",
+			activeFiles: map[string]struct{}{},
 		}
 		want.lastTime = got.lastTime // lastTime is the current time.
 		tester.AssertDeepEqual(t, want, got)
@@ -332,10 +357,9 @@ func TestManager_manageArchives(t *testing.T) {
 		}
 		createTestFiles(t, dstDir, testFiles)
 		m := &manager{
-			dstDir:       dstDir,
-			pattern:      "test.%u.log",
-			useParsedAge: true,
-			maxAge:       35 * time.Second,
+			dstDir:  dstDir,
+			pattern: "test.%u.log",
+			maxAge:  35 * time.Second,
 		}
 		err := m.manageArchives()
 		tester.AssertEqual(t, (*Error)(nil), err)
@@ -355,10 +379,9 @@ func TestManager_manageArchives(t *testing.T) {
 		}
 		createTestFiles(t, dstDir, testFiles)
 		m := &manager{
-			dstDir:       dstDir,
-			pattern:      "test.%u.log",
-			useParsedAge: true,
-			maxAge:       5 * time.Second,
+			dstDir:  dstDir,
+			pattern: "test.%u.log",
+			maxAge:  5 * time.Second,
 		}
 		err := m.manageArchives()
 		tester.AssertEqual(t, (*Error)(nil), err)
@@ -366,17 +389,33 @@ func TestManager_manageArchives(t *testing.T) {
 		want := []string{}
 		tester.AssertDeepEqual(t, want, archives)
 	})
-	t.Run("maxAge with parsedAge but no date", func(t *testing.T) {
-		// The Pattern has no date, so the modification time is used
-		// even if useParsedAge is true. The new files must not be removed.
+	t.Run("maxAge with date", func(t *testing.T) {
+		// The age is calculated from the date in the file name,
+		// not from the modification time.
+		// The file with an old date must be removed even if it was just created.
+		dstDir := t.TempDir()
+		today, _ := formatFileName("test.%Y%M%D.1.log", time.Now(), 0, 0)
+		createTestFiles(t, dstDir, []string{"test.20200101.1.log", today})
+		m := &manager{
+			dstDir:  dstDir,
+			pattern: "test.%Y%M%D.%i.log",
+			maxAge:  48 * time.Hour, // The file of today is younger than 24 hours.
+		}
+		err := m.manageArchives()
+		tester.AssertEqual(t, (*Error)(nil), err)
+		archives := listTestFiles(t, dstDir)
+		tester.AssertDeepEqual(t, []string{today}, archives)
+	})
+	t.Run("maxAge without date", func(t *testing.T) {
+		// The time cannot be parsed because the Pattern has no date,
+		// so the modification time is used. The new files must not be removed.
 		dstDir := t.TempDir()
 		testFiles := []string{"test.10-20-30.1.log", "test.10-20-31.2.log"}
 		createTestFiles(t, dstDir, testFiles)
 		m := &manager{
-			dstDir:       dstDir,
-			pattern:      "test.%h-%m-%s.%i.log",
-			useParsedAge: true,
-			maxAge:       time.Hour,
+			dstDir:  dstDir,
+			pattern: "test.%h-%m-%s.%i.log",
+			maxAge:  time.Hour,
 		}
 		err := m.manageArchives()
 		tester.AssertEqual(t, (*Error)(nil), err)
@@ -395,10 +434,9 @@ func TestManager_manageArchives(t *testing.T) {
 		}
 		createTestFiles(t, dstDir, testFiles)
 		m := &manager{
-			dstDir:       dstDir,
-			pattern:      "test.%u.log",
-			useParsedAge: true,
-			maxAge:       60 * time.Second,
+			dstDir:  dstDir,
+			pattern: "test.%u.log",
+			maxAge:  60 * time.Second,
 		}
 		err := m.manageArchives()
 		tester.AssertEqual(t, (*Error)(nil), err)
@@ -517,6 +555,25 @@ func TestManager_manageArchives(t *testing.T) {
 		tester.AssertEqual(t, (*Error)(nil), err)
 		archives := listTestFiles(t, dstDir)
 		tester.AssertDeepEqual(t, []string{"test.4.log"}, archives)
+	})
+	t.Run("modification time does not change the order", func(t *testing.T) {
+		// The newest archive by the name has an old modification time,
+		// for example because it was copied or touched.
+		// It must not be removed as the oldest one.
+		dstDir := t.TempDir()
+		testFiles := []string{"test.1.log", "test.2.log", "test.3.log"}
+		createTestFiles(t, dstDir, testFiles)
+		old := time.Now().Add(-time.Hour)
+		tester.AssertEqual(t, nil, os.Chtimes(filepath.Join(dstDir, "test.3.log"), old, old))
+		m := &manager{
+			dstDir:     dstDir,
+			pattern:    "test.%i.log",
+			maxHistory: 2,
+		}
+		err := m.manageArchives()
+		tester.AssertEqual(t, (*Error)(nil), err)
+		archives := listTestFiles(t, dstDir)
+		tester.AssertDeepEqual(t, []string{"test.2.log", "test.3.log"}, archives)
 	})
 	t.Run("compressed file", func(t *testing.T) {
 		dstDir := t.TempDir()

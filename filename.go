@@ -16,6 +16,7 @@ type fileInfo struct {
 	path    string        // path is the file path. It may contain '/'.
 	size    uint64        // size is the file size in bytes.
 	created time.Time     // created is the time parsed from the file name. It can be zero.
+	modTime time.Time     // modTime is the last modification time.
 	age     time.Duration // age is the file age. It can be zero.
 	serial  uint64        // serial is the serial number of %I. It can be zero.
 	index   uint64        // index is the index number of %i. It can be zero.
@@ -25,17 +26,17 @@ type fileInfo struct {
 // match the given pattern.
 // The pattern must be valid for [parseFileName].
 // It does not search sub-directories of the dir.
-// The returned slice is sorted from the newest file to the oldest,
-// by age, then by serial number (%I) and then by index (%i).
-// If parsedAge is true, ages are calculated from the time parsed from
-// the file names. Otherwise, or if the time cannot be parsed because
-// the pattern does not have a date, the last modification time is used.
-func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool) ([]*fileInfo, *Error) {
+// The returned slice is sorted from the newest file to the oldest.
+// See [newerFile] for the order.
+// Ages are calculated from the time parsed from the file names.
+// If the time cannot be parsed because the pattern has neither %u
+// nor all of %Y, %M and %D, the last modification time is used.
+func listFiles(dir, pattern string, exclude func(*fileInfo) bool) ([]*fileInfo, *Error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, &Error{Inner: err, Op: OpListFiles}
 	}
-	now := time.Now().Local()
+	now := time.Now()
 	files := make([]*fileInfo, 0, len(entries))
 	for _, entry := range entries {
 		info, err := entry.Info()
@@ -46,19 +47,16 @@ func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool
 		if !ok {
 			continue
 		}
-		// created is zero when the pattern contains neither %u
-		// nor all of %Y, %M and %D. Use the modification time in that case.
-		var age time.Duration
-		if parsedAge && !created.IsZero() {
+		age := now.Sub(info.ModTime())
+		if !created.IsZero() {
 			age = now.Sub(created)
-		} else {
-			age = now.Sub(info.ModTime())
 		}
 		fileInfo := &fileInfo{
 			name:    entry.Name(),
 			path:    filepath.Join(dir, entry.Name()), // On Windows, '\' is used.
 			size:    uint64(info.Size()),
 			created: created,
+			modTime: info.ModTime(),
 			age:     age,
 			serial:  serial,
 			index:   index,
@@ -68,16 +66,42 @@ func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool
 		}
 		files = append(files, fileInfo)
 	}
-	sort.SliceStable(files, func(i, j int) bool {
-		if files[i].age != files[j].age {
-			return files[i].age < files[j].age
-		}
-		if files[i].serial != files[j].serial {
-			return files[i].serial > files[j].serial
-		}
-		return files[i].index > files[j].index
+	sort.Slice(files, func(i, j int) bool {
+		return newerFile(files[i], files[j])
 	})
 	return files, nil
+}
+
+// newerFile reports whether the file a is newer than the file b.
+// Both files must match the same pattern.
+// The files are compared in the following order:
+//
+//  1. The serial number of %I. It is the most reliable because it is never reset.
+//     It is always zero when the pattern does not have %I.
+//  2. The time in the file names, when it can be parsed.
+//     That is, when the pattern has %u, or all of %Y, %M and %D.
+//  3. The index of %i, when the times in the file names are the same.
+//     The times are always the same (zero) when the pattern has no date.
+//  4. The last modification time.
+//  5. The file name, so that the order is always the same.
+func newerFile(a, b *fileInfo) bool {
+	if a.serial != b.serial {
+		return a.serial > b.serial
+	}
+	if !a.created.Equal(b.created) {
+		return a.created.After(b.created)
+	}
+	// The times are the same here. Both are zero when the pattern has no date.
+	// In that case, the pattern has no time specifiers and %i is never reset,
+	// because %i is replaced with %I when the pattern has a time but no date.
+	// See [newManager].
+	if a.index != b.index {
+		return a.index > b.index
+	}
+	if !a.modTime.Equal(b.modTime) {
+		return a.modTime.After(b.modTime)
+	}
+	return a.name > b.name
 }
 
 // replaceFixedParams replaces the following format specifiers with their values.
@@ -224,6 +248,20 @@ func parseFileName(format, str string) (t time.Time, serial, index uint64, ok bo
 		t = time.Date(int(year), time.Month(month), int(day), int(hour), int(minute), int(second), 0, time.Local)
 	}
 	return t, serial, index, str == "" && format == ""
+}
+
+// specifiers returns all the format specifiers in the format.
+// For example, it returns "YMDi" for "app.%Y%M%D.%i.log".
+func specifiers(format string) string {
+	var specs []byte
+	for format != "" {
+		var char byte
+		_, format, char = scanFormat(format)
+		if char != 0x00 {
+			specs = append(specs, char)
+		}
+	}
+	return string(specs)
 }
 
 // scanFormat scans the format string and identifies the first format specifier
