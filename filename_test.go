@@ -162,82 +162,91 @@ func TestFormatFileName(t *testing.T) {
 	testCases := map[string]struct {
 		format, str string
 		t           time.Time
+		serial      uint64
 		index       uint64
 		ok          bool
 	}{
-		"Y only":        {"%Y", "2025", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, true},
-		"M only":        {"%M", "12", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, true},
-		"D only":        {"%D", "31", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, true},
-		"h only":        {"%h", "23", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, true},
-		"m only":        {"%m", "59", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, true},
-		"s only":        {"%m", "59", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, true},
-		"u only":        {"%u", "1234567890", time.Unix(1234567890, 0), 0, true},
-		"i only":        {"%i", "99", time.Time{}, 99, true},
-		"YMD":           {"%Y%M%D", "20250423", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, true},
-		"YMD-i":         {"%Y%M%D-%i", "20250423-123", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 123, true},
-		"hms":           {"%h%m%m", "235959", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, true},
-		"hms-i":         {"%h%m%m-%i", "235959-123", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 123, true},
-		"Y-M-D":         {"%Y-%M-%D", "2025-04-23", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, true},
-		"Y_M_D":         {"%Y_%M_%D", "2025_04_23", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, true},
-		"YMD-hms":       {"%Y%M%D-%h%m%s", "20250423-235959", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, true},
-		"YMD_hms":       {"%Y%M%D_%h%m%s", "20250423_235959", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, true},
-		"contain Y-M-D": {"test-%Y-%M-%D.log", "test-2025-04-23.log", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, true},
-		"contain i":     {"test-%i.log", "test-1234.log", time.Time{}, 1234, true},
-		"no spec":       {"test", "test", time.Time{}, 0, true},
-		"undefined":     {"%x", "", time.Time{}, 0, false},
+		"Y only":        {"%Y", "2025", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"M only":        {"%M", "12", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"D only":        {"%D", "31", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"h only":        {"%h", "23", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"m only":        {"%m", "59", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"s only":        {"%m", "59", time.Date(2025, 12, 31, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"u only":        {"%u", "1234567890", time.Unix(1234567890, 0), 0, 0, true},
+		"i only":        {"%i", "99", time.Time{}, 0, 99, true},
+		"YMD":           {"%Y%M%D", "20250423", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"YMD-i":         {"%Y%M%D-%i", "20250423-123", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 123, true},
+		"hms":           {"%h%m%m", "235959", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"hms-i":         {"%h%m%m-%i", "235959-123", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 123, true},
+		"Y-M-D":         {"%Y-%M-%D", "2025-04-23", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"Y_M_D":         {"%Y_%M_%D", "2025_04_23", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"YMD-hms":       {"%Y%M%D-%h%m%s", "20250423-235959", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"YMD_hms":       {"%Y%M%D_%h%m%s", "20250423_235959", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"contain Y-M-D": {"test-%Y-%M-%D.log", "test-2025-04-23.log", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"contain i":     {"test-%i.log", "test-1234.log", time.Time{}, 0, 1234, true},
+		"I only":        {"%I", "99", time.Time{}, 99, 0, true},
+		"I-i":           {"%I-%i", "12-3", time.Time{}, 12, 3, true},
+		"no spec":       {"test", "test", time.Time{}, 0, 0, true},
+		"undefined":     {"%x", "", time.Time{}, 0, 0, false},
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			str, ok := formatFileName(tc.format, tc.t, tc.index)
+			str, ok := formatFileName(tc.format, tc.t, tc.serial, tc.index)
 			tester.AssertEqual(t, tc.str, str)
 			tester.AssertEqual(t, tc.ok, ok)
 		})
 	}
 }
 
-func TestScanFileName(t *testing.T) {
+func TestParseFileName(t *testing.T) {
 	t.Parallel()
 	testCases := map[string]struct {
 		format, str string
 		t           time.Time
+		serial      uint64
 		index       uint64
 		ok          bool
 	}{
-		"Y only":        {"%Y", "2025", time.Time{}, 0, true},
-		"M only":        {"%M", "12", time.Time{}, 0, true},
-		"D only":        {"%D", "31", time.Time{}, 0, true},
-		"h only":        {"%h", "23", time.Time{}, 0, true},
-		"m only":        {"%m", "59", time.Time{}, 0, true},
-		"s only":        {"%m", "59", time.Time{}, 0, true},
-		"u only":        {"%u", "1234567890", time.Unix(1234567890, 0), 0, true},
-		"i only":        {"%i", "99", time.Time{}, 99, true},
-		"Y invalid":     {"%Y", "abcd", time.Time{}, 0, false},
-		"M invalid":     {"%M", "13", time.Time{}, 0, false},
-		"D invalid":     {"%D", "32", time.Time{}, 0, false},
-		"h invalid":     {"%h", "24", time.Time{}, 0, false},
-		"m invalid":     {"%m", "60", time.Time{}, 0, false},
-		"s invalid":     {"%m", "60", time.Time{}, 0, false},
-		"u invalid":     {"%u", "xx", time.Time{}, 0, false},
-		"i invalid":     {"%i", "xx", time.Time{}, 0, false},
-		"YMD":           {"%Y%M%D", "20250423", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 0, true},
-		"YMD-i":         {"%Y%M%D-%i", "20250423-123", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 123, true},
-		"hms":           {"%h%m%m", "235959", time.Time{}, 0, true},
-		"hms-i":         {"%h%m%m-%i", "235959-123", time.Time{}, 123, true},
-		"Y-M-D":         {"%Y-%M-%D", "2025-04-23", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 0, true},
-		"Y_M_D":         {"%Y_%M_%D", "2025_04_23", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 0, true},
-		"YMD-hms":       {"%Y%M%D-%h%m%s", "20250423-235959", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, true},
-		"YMD_hms":       {"%Y%M%D_%h%m%s", "20250423_235959", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, true},
-		"contain Y-M-D": {"test-%Y-%M-%D.log", "test-2025-04-23.log", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 0, true},
-		"contain i":     {"test-%i.log", "test-1234.log", time.Time{}, 1234, true},
-		"no spec 1":     {"test", "test", time.Time{}, 0, true},
-		"no spec 2":     {"test", "hello", time.Time{}, 0, false},
-		"not match":     {"test%i.log", "hello123.log", time.Time{}, 0, false},
-		"undefined":     {"%x", "xx", time.Time{}, 0, false},
+		"Y only":        {"%Y", "2025", time.Time{}, 0, 0, true},
+		"M only":        {"%M", "12", time.Time{}, 0, 0, true},
+		"D only":        {"%D", "31", time.Time{}, 0, 0, true},
+		"h only":        {"%h", "23", time.Time{}, 0, 0, true},
+		"m only":        {"%m", "59", time.Time{}, 0, 0, true},
+		"s only":        {"%m", "59", time.Time{}, 0, 0, true},
+		"u only":        {"%u", "1234567890", time.Unix(1234567890, 0), 0, 0, true},
+		"i only":        {"%i", "99", time.Time{}, 0, 99, true},
+		"Y invalid":     {"%Y", "abcd", time.Time{}, 0, 0, false},
+		"M invalid":     {"%M", "13", time.Time{}, 0, 0, false},
+		"D invalid":     {"%D", "32", time.Time{}, 0, 0, false},
+		"h invalid":     {"%h", "24", time.Time{}, 0, 0, false},
+		"m invalid":     {"%m", "60", time.Time{}, 0, 0, false},
+		"s invalid":     {"%m", "60", time.Time{}, 0, 0, false},
+		"u invalid":     {"%u", "xx", time.Time{}, 0, 0, false},
+		"i invalid":     {"%i", "xx", time.Time{}, 0, 0, false},
+		"YMD":           {"%Y%M%D", "20250423", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 0, 0, true},
+		"YMD-i":         {"%Y%M%D-%i", "20250423-123", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 0, 123, true},
+		"hms":           {"%h%m%m", "235959", time.Time{}, 0, 0, true},
+		"hms-i":         {"%h%m%m-%i", "235959-123", time.Time{}, 0, 123, true},
+		"Y-M-D":         {"%Y-%M-%D", "2025-04-23", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 0, 0, true},
+		"Y_M_D":         {"%Y_%M_%D", "2025_04_23", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 0, 0, true},
+		"YMD-hms":       {"%Y%M%D-%h%m%s", "20250423-235959", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"YMD_hms":       {"%Y%M%D_%h%m%s", "20250423_235959", time.Date(2025, 4, 23, 23, 59, 59, 0, time.Local), 0, 0, true},
+		"contain Y-M-D": {"test-%Y-%M-%D.log", "test-2025-04-23.log", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 0, 0, true},
+		"contain i":     {"test-%i.log", "test-1234.log", time.Time{}, 0, 1234, true},
+		"I only":        {"%I", "99", time.Time{}, 99, 0, true},
+		"I invalid":     {"%I", "xx", time.Time{}, 0, 0, false},
+		"I-i":           {"%I-%i", "12-3", time.Time{}, 12, 3, true},
+		"YMD-I-i":       {"%Y%M%D-%I-%i", "20250423-12-3", time.Date(2025, 4, 23, 0, 0, 0, 0, time.Local), 12, 3, true},
+		"no spec 1":     {"test", "test", time.Time{}, 0, 0, true},
+		"no spec 2":     {"test", "hello", time.Time{}, 0, 0, false},
+		"not match":     {"test%i.log", "hello123.log", time.Time{}, 0, 0, false},
+		"undefined":     {"%x", "xx", time.Time{}, 0, 0, false},
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			tm, index, ok := parseTimeIndex(tc.format, tc.str)
+			tm, serial, index, ok := parseFileName(tc.format, tc.str)
 			tester.AssertEqual(t, tc.t, tm)
+			tester.AssertEqual(t, tc.serial, serial)
 			tester.AssertEqual(t, tc.index, index)
 			tester.AssertEqual(t, tc.ok, ok)
 		})

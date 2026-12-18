@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -72,12 +71,19 @@ type ManagerConfig struct {
 	//	%m : mm 2-digit minute. 0 <= mm <= 59
 	//	%s : ss 2-digit second. 0 <= ss <= 59
 	//	%u : Unix time in seconds, any number of digits. 0 <= unix
+	//	%I : serial number, any number of digits. 0 <= serial
 	//	%i : index, any number of digits. 0 <= index
 	//	%H : hostname
 	//	%U : real user ID. "-1" on Windows.
 	//	%G : real group ID. "-1" on Windows.
 	//	%p : PID (process ID)
 	//	%P : PPID (parent process ID)
+	// %I is incremented every time a new file name is generated.
+	// %i is also incremented, but it is reset to 1 when the rest
+	// of the file name (the name without the numbers of %I and %i) changes.
+	// For example, "app.%Y%M%D.%i.log" generates "app.20250101.1.log",
+	// "app.20250101.2.log", and then "app.20250102.1.log" on the next day.
+	// Both numbers continue from the existing archived files.
 	Pattern string
 	// ActiveFile is the name of the file to write to.
 	// ActiveFile is optional. Set it to write to a fixed file name.
@@ -111,12 +117,12 @@ func newManager(c ManagerConfig) (*manager, *Error) {
 		return nil, &Error{Op: OpNewManager, Msg: "Pattern must not be empty"}
 	}
 	// Add '%i' when no time or index specifier is found.
-	if _, _, char := scanFormat(pattern); char == 0x00 || !bytes.ContainsAny([]byte{char}, "YMDhmsui") {
+	if _, _, char := scanFormat(pattern); char == 0x00 || !bytes.ContainsAny([]byte{char}, "YMDhmsuIi") {
 		ext := filepath.Ext(pattern)
 		pattern = strings.TrimSuffix(pattern, ext) + ".%i" + ext
 	}
 	// Validate the pattern.
-	if _, ok := formatFileName(pattern, time.Time{}, 123); !ok {
+	if _, ok := formatFileName(pattern, time.Time{}, 123, 123); !ok {
 		return nil, &Error{Op: OpNewManager, Msg: "invalid pattern", Detail: c.Pattern}
 	}
 
@@ -139,6 +145,8 @@ func newManager(c ManagerConfig) (*manager, *Error) {
 		pattern:      pattern,
 		activeFile:   activeFile,
 		activeFiles:  map[string]struct{}{},
+		// Continue the index of the current time from the archived files.
+		lastTime: time.Now(),
 	}
 	if err := m.manageArchives(); err != nil { // Manage archives to update the index.
 		return nil, err
@@ -196,9 +204,14 @@ type manager struct {
 	pattern string
 	// activeFile is the name of the active file.
 	activeFile string
-	// index is the current index number.
-	// It is not reset unless the manager is recreated.
-	index atomic.Uint64
+	// serial is the last serial number of %I.
+	serial uint64
+	// index is the last index number of %i.
+	// It is reset when the file name without the numbers
+	// of %I and %i changes from the one generated at lastTime.
+	index uint64
+	// lastTime is the time used to generate the last file name.
+	lastTime time.Time
 	// activeFiles is the list of files that have been issued by Get
 	// but not yet returned to the manager by Put.
 	// activeFiles are excluded from archive file management.
@@ -220,8 +233,7 @@ func (m *manager) Get() (io.Writer, int64, error) {
 	if m.activeFile != "" {
 		path = filepath.Join(m.srcDir, m.activeFile)
 	} else {
-		name, _ := formatFileName(m.pattern, time.Now(), m.index.Add(1))
-		path = filepath.Join(m.srcDir, name)
+		path = filepath.Join(m.srcDir, m.nextName(time.Now()))
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, filePerm)
 	if err != nil {
@@ -245,8 +257,7 @@ func (m *manager) Put(w io.Writer) error {
 	}
 	tmpPath := f.Name()
 	if m.activeFile != "" {
-		name, _ := formatFileName(m.pattern, time.Now(), m.index.Add(1))
-		tmpPath = filepath.Join(m.srcDir, name)
+		tmpPath = filepath.Join(m.srcDir, m.nextName(time.Now()))
 	}
 	unix := strconv.FormatInt(time.Now().Unix(), 10)
 	if err := os.Rename(f.Name(), tmpPath+".tmp-"+unix); err != nil {
@@ -274,6 +285,25 @@ func (m *manager) Wait() {
 	m.wg.Wait()
 }
 
+// nextName returns the next file name generated from the pattern.
+// It increments the serial number of %I and the index of %i.
+// The index is reset to 1 when the file name without
+// the numbers of %I and %i changes.
+// It must be called while m.mu is locked.
+func (m *manager) nextName(t time.Time) string {
+	// Compare the names with the numbers fixed to zero.
+	current, _ := formatFileName(m.pattern, t, 0, 0)
+	last, _ := formatFileName(m.pattern, m.lastTime, 0, 0)
+	if current != last {
+		m.index = 0
+	}
+	m.lastTime = t
+	m.serial++
+	m.index++
+	name, _ := formatFileName(m.pattern, t, m.serial, m.index)
+	return name
+}
+
 // manageArchives manages archived files in the dstDir.
 // It lists archived files and applies the maxHistory, maxAge and maxTotal limits.
 // Files beyond maxHistory, older than maxAge, or beyond maxTotal are removed.
@@ -292,8 +322,15 @@ func (m *manager) manageArchives() *Error {
 	if err != nil {
 		return err
 	}
-	if len(files) > 0 && files[0].index >= m.index.Load() {
-		m.index.Store(files[0].index) // Update current index.
+	// Update the numbers so that new file names continue from
+	// the existing archived files.
+	// The index is updated only from the files whose names differ
+	// from the name generated at lastTime only in the numbers.
+	for _, file := range files {
+		m.serial = max(m.serial, file.serial)
+		if name, _ := formatFileName(m.pattern, m.lastTime, file.serial, file.index); name+ext == file.name {
+			m.index = max(m.index, file.index)
+		}
 	}
 	var errs []error
 	totalSize := uint64(0)

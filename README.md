@@ -90,13 +90,19 @@ SrcDir                         DstDir
 `Pattern` supports the following specifiers. If it contains none of the time or index specifiers,
 `.%i` is inserted before the extension (e.g. `app.log` becomes `app.%i.log`).
 
-| Specifier                | Value                                        |
-| :----------------------- | :------------------------------------------- |
-| `%Y` `%M` `%D`           | Year (4 digits), month, day (2 digits)       |
-| `%h` `%m` `%s`           | Hour, minute, second (2 digits)              |
-| `%u`                     | Unix time in seconds                         |
-| `%i`                     | Incremental index                            |
-| `%H` `%U` `%G` `%p` `%P` | Hostname, UID, GID, PID, PPID (fixed values) |
+| Specifier                | Value                                          |
+| :----------------------- | :--------------------------------------------- |
+| `%Y` `%M` `%D`           | Year (4 digits), month, day (2 digits)         |
+| `%h` `%m` `%s`           | Hour, minute, second (2 digits)                |
+| `%u`                     | Unix time in seconds                           |
+| `%I`                     | Serial number, never reset                     |
+| `%i`                     | Index, reset when the rest of the name changes |
+| `%H` `%U` `%G` `%p` `%P` | Hostname, UID, GID, PID, PPID (fixed values)   |
+
+`%I` and `%i` start from 1 and continue from the existing archived files.
+`%i` is reset to 1 when the file name without the numbers of `%I` and `%i` changes.
+For example, `app.%Y%M%D.%i.log` generates `app.20250101.1.log`, `app.20250101.2.log`,
+and then `app.20250102.1.log` on the next day.
 
 `ActiveFile` accepts only the fixed-value specifiers (`%H`, `%U`, `%G`, `%p`, `%P`).
 Neither `Pattern` nor `ActiveFile` may contain directories.

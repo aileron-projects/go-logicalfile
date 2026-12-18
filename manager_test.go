@@ -64,6 +64,7 @@ func TestNewManager(t *testing.T) {
 			pattern:     "test.%i.log",
 			activeFiles: map[string]struct{}{},
 		}
+		want.lastTime = got.lastTime // lastTime is the current time.
 		tester.AssertDeepEqual(t, want, got)
 	})
 	t.Run("config fields", func(t *testing.T) {
@@ -94,6 +95,7 @@ func TestNewManager(t *testing.T) {
 			activeFile:   "test.log",
 			activeFiles:  map[string]struct{}{},
 		}
+		want.lastTime = got.lastTime // lastTime is the current time.
 		tester.AssertDeepEqual(t, want, got)
 	})
 	t.Run("invalid format specifier", func(t *testing.T) {
@@ -793,6 +795,66 @@ func TestManager_archiveFiles(t *testing.T) {
 		}
 		err := m.archiveFiles()
 		tester.AssertEqualErr(t, &Error{Op: OpArchive}, err)
+	})
+}
+
+// TestManager_nextName checks the numbers of %I and %i.
+// %I is never reset. %i is reset when the rest of the name changes.
+func TestManager_nextName(t *testing.T) {
+	t.Parallel()
+	day1 := time.Date(2025, 1, 1, 0, 0, 0, 0, time.Local)
+	day2 := time.Date(2025, 1, 2, 0, 0, 0, 0, time.Local)
+	t.Run("start from 1", func(t *testing.T) {
+		m := &manager{pattern: "test.%Y%M%D.%I.%i.log"}
+		tester.AssertEqual(t, "test.20250101.1.1.log", m.nextName(day1))
+		tester.AssertEqual(t, "test.20250101.2.2.log", m.nextName(day1))
+		tester.AssertEqual(t, "test.20250102.3.1.log", m.nextName(day2)) // %i is reset.
+		tester.AssertEqual(t, "test.20250102.4.2.log", m.nextName(day2))
+	})
+	t.Run("no time specifier", func(t *testing.T) {
+		// %i is never reset because the rest of the name never changes.
+		m := &manager{pattern: "test.%i.log"}
+		tester.AssertEqual(t, "test.1.log", m.nextName(day1))
+		tester.AssertEqual(t, "test.2.log", m.nextName(day2))
+	})
+	t.Run("continue from archives", func(t *testing.T) {
+		// %I continues from the largest serial number of the archived files.
+		// %i continues from the largest index of the files with the current key.
+		// The largest numbers are used regardless of the order of the files.
+		// The compressed files are also checked.
+		pattern := "test.%Y%M%D.%I.%i.log"
+		now := time.Now()
+		name := func(t time.Time, serial, index uint64) string {
+			name, _ := formatFileName(pattern, t, serial, index)
+			return name + ".gz"
+		}
+		dir := t.TempDir()
+		createTestFiles(t, dir, []string{
+			name(now, 5, 2),
+			name(now, 3, 1),
+			name(now.AddDate(0, 0, -1), 4, 9), // Not the current key.
+			name(now.AddDate(0, 0, -1), 2, 8), // Not the current key.
+		})
+		m, err := newManager(ManagerConfig{
+			DstDir:     dir,
+			Pattern:    pattern,
+			CompressLv: gzip.BestSpeed,
+		})
+		tester.AssertEqual(t, nil, err)
+		tester.AssertEqual(t, name(now, 6, 3), m.nextName(now)+".gz")
+	})
+	t.Run("keep the index", func(t *testing.T) {
+		// The numbers of the file that is not archived yet are kept
+		// after the archives are managed.
+		dir := t.TempDir()
+		m, err := newManager(ManagerConfig{
+			DstDir:  dir,
+			Pattern: "test.%Y%M%D.%I.%i.log",
+		})
+		tester.AssertEqual(t, nil, err)
+		tester.AssertEqual(t, "test.20250101.1.1.log", m.nextName(day1))
+		tester.AssertEqual(t, nil, m.manageArchives())
+		tester.AssertEqual(t, "test.20250101.2.2.log", m.nextName(day1))
 	})
 }
 
