@@ -1,7 +1,6 @@
 package logicalfile
 
 import (
-	"bytes"
 	"cmp"
 	"errors"
 	"io"
@@ -27,26 +26,26 @@ const filePerm os.FileMode = 0o666
 type ManagerConfig struct {
 	// MaxAge is the maximum age of archived files to keep.
 	// Zero or a negative value means no limit.
-	// The age is calculated from the last modification time
+	// The age is calculated from the time in the file name
+	// when the Pattern contains %u, or all of %Y, %M and %D.
+	// %h, %m and %s are treated as 00 when they are not in the Pattern.
+	// For example, "app.%Y%M%D.log" is treated as created at 00:00 of the day.
+	// Otherwise, the age is calculated from the last modification time
 	// obtained by [io/fs.FileInfo].ModTime().
-	// Set UseParsedAge to true to calculate ages from
-	// the time parsed from archived file names.
+	// The time in the file name is in the local time zone, so the age
+	// can differ by the offset when the time zone or daylight saving time changes.
 	MaxAge time.Duration
 	// MaxHistory is the maximum number of archived files to keep.
+	// Archived files are kept from the newest one.
+	// See Pattern for how the order of archived files is decided.
 	// Zero or a negative value means no limit.
 	MaxHistory int
 	// MaxTotalBytes is the maximum total size in bytes of archived files to keep.
 	// Archived files are kept from the newest one. Once the total size exceeds
 	// the limit, that file and all older files are removed.
+	// See Pattern for how the order of archived files is decided.
 	// Zero means no limit.
 	MaxTotalBytes uint64
-	// UseParsedAge, if true, calculates file ages from the time
-	// parsed from archived file names.
-	// The time is parsed from %u, or from %Y, %M and %D.
-	// If %h, %m or %s is not in the Pattern, it is treated as 00.
-	// If the Pattern contains neither %u nor all of %Y, %M and %D,
-	// the last modification time is used as if UseParsedAge were false.
-	UseParsedAge bool
 	// CompressLv specifies the compression level.
 	// Zero means no compression.
 	CompressLv int
@@ -84,6 +83,24 @@ type ManagerConfig struct {
 	// For example, "app.%Y%M%D.%i.log" generates "app.20250101.1.log",
 	// "app.20250101.2.log", and then "app.20250102.1.log" on the next day.
 	// Both numbers continue from the existing archived files.
+	//
+	// The order of archived files, from the newest to the oldest,
+	// is decided by the file names as follows:
+	//  1. %I, when the Pattern contains %I.
+	//  2. The time in the file names, when the Pattern contains %u,
+	//     or all of %Y, %M and %D. %h, %m and %s are treated as 00
+	//     when they are not in the Pattern.
+	//  3. %i, when the times in the file names are the same,
+	//     or when the Pattern contains no date.
+	//  4. The last modification time, when the file names cannot decide.
+	//  5. The file name in descending order.
+	// For example, "app.%Y%M%D.%i.log" is sorted by the date and then by %i,
+	// and "app.%i.log" is sorted by %i.
+	// %i is replaced with %I when the Pattern has a time but no date
+	// (neither %u nor all of %Y, %M and %D) and does not have %I.
+	// For example, "app.%h%m.%i.log" is used as "app.%h%m.%I.log".
+	// Otherwise, the same file names are generated again on the next day
+	// because %i is reset when the time changes.
 	Pattern string
 	// ActiveFile is the name of the file to write to.
 	// ActiveFile is optional. Set it to write to a fixed file name.
@@ -117,9 +134,18 @@ func newManager(c ManagerConfig) (*manager, *Error) {
 		return nil, &Error{Op: OpNewManager, Msg: "Pattern must not be empty"}
 	}
 	// Add '%i' when no time or index specifier is found.
-	if _, _, char := scanFormat(pattern); char == 0x00 || !bytes.ContainsAny([]byte{char}, "YMDhmsuIi") {
+	specs := specifiers(pattern)
+	if !strings.ContainsAny(specs, "YMDhmsuIi") {
 		ext := filepath.Ext(pattern)
 		pattern = strings.TrimSuffix(pattern, ext) + ".%i" + ext
+	}
+	// Use '%I' instead of '%i' when the pattern has a time but no date.
+	// Otherwise, the same file names are generated again, for example
+	// on the next day, because '%i' is reset when the time changes.
+	// '%I' is never reset, so the file names are never the same.
+	hasDate := strings.Contains(specs, "u") || (strings.Contains(specs, "Y") && strings.Contains(specs, "M") && strings.Contains(specs, "D"))
+	if !hasDate && strings.ContainsAny(specs, "YMDhms") && !strings.Contains(specs, "I") {
+		pattern = strings.ReplaceAll(pattern, "%i", "%I")
 	}
 	// Validate the pattern.
 	if _, ok := formatFileName(pattern, time.Time{}, 123, 123); !ok {
@@ -135,16 +161,15 @@ func newManager(c ManagerConfig) (*manager, *Error) {
 		return nil, &Error{Inner: err, Op: OpNewManager, Msg: "failed to create destination directory"}
 	}
 	m := &manager{
-		maxAge:       c.MaxAge,
-		maxHistory:   c.MaxHistory,
-		maxTotal:     c.MaxTotalBytes,
-		useParsedAge: c.UseParsedAge,
-		compressLv:   c.CompressLv,
-		srcDir:       c.SrcDir,
-		dstDir:       c.DstDir,
-		pattern:      pattern,
-		activeFile:   activeFile,
-		activeFiles:  map[string]struct{}{},
+		maxAge:      c.MaxAge,
+		maxHistory:  c.MaxHistory,
+		maxTotal:    c.MaxTotalBytes,
+		compressLv:  c.CompressLv,
+		srcDir:      c.SrcDir,
+		dstDir:      c.DstDir,
+		pattern:     pattern,
+		activeFile:  activeFile,
+		activeFiles: map[string]struct{}{},
 		// Continue the index of the current time from the archived files.
 		lastTime: time.Now(),
 	}
@@ -186,9 +211,6 @@ type manager struct {
 	// maxTotal is the maximum total size in bytes of the archived files.
 	// Zero means no limit.
 	maxTotal uint64
-	// useParsedAge, if true, calculates file ages from the time
-	// parsed from archived file names.
-	useParsedAge bool
 	// compressLv is the compression level.
 	// Zero means no compression.
 	compressLv int
@@ -318,7 +340,7 @@ func (m *manager) manageArchives() *Error {
 		_, ok := m.activeFiles[info.path]
 		return ok
 	}
-	files, err := listFiles(m.dstDir, m.pattern+ext, m.useParsedAge, exclude)
+	files, err := listFiles(m.dstDir, m.pattern+ext, exclude)
 	if err != nil {
 		return err
 	}
@@ -365,7 +387,7 @@ func (m *manager) manageArchives() *Error {
 func (m *manager) archiveFiles() *Error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	files, err := listFiles(m.srcDir, m.pattern+".tmp-%u", m.useParsedAge, nil)
+	files, err := listFiles(m.srcDir, m.pattern+".tmp-%u", nil)
 	if err != nil {
 		return &Error{Inner: err, Op: OpArchive}
 	}

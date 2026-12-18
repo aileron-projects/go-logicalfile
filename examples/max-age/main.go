@@ -8,35 +8,33 @@ import (
 	"github.com/aileron-projects/go-logicalfile"
 )
 
-// Use the last modification time to calculate file ages.
+// Use the last modification time to calculate file ages
+// because the time cannot be parsed from the file names.
 var config1 = &logicalfile.FileConfig{
-	DstDir:       "./logs",
-	Pattern:      "application.%i.log",
-	MaxAge:       30 * time.Second,
-	UseParsedAge: false, // Use the last modification time.
-	MaxBytes:     500,   // For a single file.
+	DstDir:   "./logs",
+	Pattern:  "application.%i.log",
+	MaxAge:   30 * time.Second,
+	MaxBytes: 500, // For a single file.
 }
 
 // Use the timestamp parsed from the file name to calculate file ages.
 // The timestamp is the time when the file was archived.
 var config2 = &logicalfile.FileConfig{
-	DstDir:       "./logs",
-	Pattern:      "application.%Y-%M-%D.%h-%m-%s.log",
-	ActiveFile:   "application.log", // Set.
-	MaxAge:       30 * time.Second,
-	UseParsedAge: true, // Parse the timestamp from the file name.
-	MaxBytes:     500,  // For a single file.
+	DstDir:     "./logs",
+	Pattern:    "application.%Y-%M-%D.%h-%m-%s.log",
+	ActiveFile: "application.log", // Set.
+	MaxAge:     30 * time.Second,
+	MaxBytes:   500, // For a single file.
 }
 
 // Use the timestamp parsed from the file name to calculate file ages.
 // The timestamp is the time when the file was created.
 var config3 = &logicalfile.FileConfig{
-	DstDir:       "./logs",
-	Pattern:      "application.%Y-%M-%D.%h-%m-%s.log",
-	ActiveFile:   "", // Not set.
-	MaxAge:       30 * time.Second,
-	UseParsedAge: true, // Parse the timestamp from the file name.
-	MaxBytes:     500,  // For a single file.
+	DstDir:     "./logs",
+	Pattern:    "application.%Y-%M-%D.%h-%m-%s.log",
+	ActiveFile: "", // Not set.
+	MaxAge:     30 * time.Second,
+	MaxBytes:   500, // For a single file.
 }
 
 func main() {

@@ -136,9 +136,38 @@ Zero means no limit.
 | `MaxHistory`    | beyond the given count (oldest first)      |
 | `MaxTotalBytes` | beyond the given total size (oldest first) |
 
-File age is determined by the file's modification time, or by the timestamp in the file name.
-See [GoDoc](https://pkg.go.dev/github.com/aileron-projects/go-logicalfile#ManagerConfig)
-and [examples/max-age/](./examples/max-age/) for details.
+### Order of archives
+
+`MaxHistory` and `MaxTotalBytes` keep archives from the newest one.
+The order is decided by the file names first, and by the modification time only when the names cannot decide it.
+So copying or touching archives does not change the order.
+
+1. `%I`, when the pattern has `%I`.
+2. The time in the file name, when the pattern has `%u`, or all of `%Y`, `%M` and `%D`.
+3. `%i`, when the times in the file names are the same, or when the pattern has no date.
+4. The modification time.
+5. The file name.
+
+| Pattern             | Sorted by            |
+| :------------------ | :------------------- |
+| `app.%i.log`        | `%i`                 |
+| `app.%I.log`        | `%I`                 |
+| `app.%Y%M%D.%i.log` | Date, then `%i`      |
+| `app.%Y%M%D.%I.log` | `%I`                 |
+| `app.%u.%i.log`     | Unix time, then `%i` |
+
+When the pattern has a time but no date (neither `%u` nor all of `%Y`, `%M` and `%D`) and does not have `%I`,
+`%i` is replaced with `%I`. For example, `app.%h%m.%i.log` is used as `app.%h%m.%I.log`.
+Otherwise, the same file names are generated again on the next day because `%i` is reset when the time changes.
+
+### File age
+
+`MaxAge` uses the time in the file name when the pattern has `%u`, or all of `%Y`, `%M` and `%D`.
+Missing `%h`, `%m` and `%s` are treated as `00`, so `app.%Y%M%D.log` is treated as created at 00:00 of the day.
+Otherwise, the modification time is used.
+Times in file names are in the local timezone, so ages can shift by the offset when the timezone or daylight saving time changes.
+Use `%u` to avoid it.
+See [examples/max-age/](./examples/max-age/) for examples.
 
 ## Error handling
 
