@@ -149,6 +149,18 @@ func TestGzipCompressFile_dstError(t *testing.T) {
 	}
 }
 
+func TestCreateFile(t *testing.T) {
+	t.Parallel()
+	t.Run("file permission", func(t *testing.T) {
+		// The gzip archive must not have the execute bits.
+		path := filepath.Join(t.TempDir(), "test.log.gz")
+		f, err := createFile(path)
+		tester.AssertEqual(t, nil, err)
+		defer f.Close()
+		assertFilePerm(t, path)
+	})
+}
+
 func TestReplaceCompressor(t *testing.T) {
 	ext, compress := compressExt, compressFile
 	defer func() {

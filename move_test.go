@@ -97,6 +97,7 @@ func TestCopyAndRemove(t *testing.T) {
 		entries, err := os.ReadDir(dstDir)
 		tester.AssertEqual(t, nil, err)
 		tester.AssertEqual(t, 1, len(entries)) // No other file is left.
+		assertFilePerm(t, dst)                 // dst must not have the execute bits.
 	})
 	t.Run("src not found", func(t *testing.T) {
 		t.Parallel()
