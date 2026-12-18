@@ -215,7 +215,7 @@ func TestManager_Put(t *testing.T) {
 		f := w.(*os.File)
 		f.Close()
 		err = m.Put(w)
-		tester.AssertEqual(t, true, err != nil) // already cosed
+		tester.AssertEqual(t, true, err != nil) // already closed
 	})
 }
 
@@ -244,7 +244,7 @@ func TestManager_manageArchives(t *testing.T) {
 			"test." + ageUnix(now, 40*time.Second) + ".log",
 			"test." + ageUnix(now, 30*time.Second) + ".log",
 			"test." + ageUnix(now, 20*time.Second) + ".log",
-			"test." + ageUnix(now, 10*time.Second) + ".log", //newer
+			"test." + ageUnix(now, 10*time.Second) + ".log", // newer
 		}
 		createTestFiles(t, dstDir, testFiles)
 		m := &manager{
@@ -436,7 +436,7 @@ func TestManager_manageArchives(t *testing.T) {
 	})
 	t.Run("listfile error", func(t *testing.T) {
 		m := &manager{
-			dstDir:  filepath.Join(t.TempDir(), "dst"), // not exist
+			dstDir:  filepath.Join(t.TempDir(), "dst"), // does not exist
 			pattern: "test.%i.log",
 		}
 		err := m.manageArchives()
@@ -466,7 +466,7 @@ func TestManager_archiveFiles(t *testing.T) {
 		want := []string{}
 		tester.AssertDeepEqual(t, want, archives)
 	})
-	t.Run("src!=dst, no compresssion", func(t *testing.T) {
+	t.Run("src!=dst, no compression", func(t *testing.T) {
 		srcDir := t.TempDir()
 		dstDir := t.TempDir()
 		testFiles := []string{
@@ -495,7 +495,7 @@ func TestManager_archiveFiles(t *testing.T) {
 		}
 		tester.AssertDeepEqual(t, want, archives)
 	})
-	t.Run("src!=dst, compresssion<0", func(t *testing.T) {
+	t.Run("src!=dst, compression<0", func(t *testing.T) {
 		srcDir := t.TempDir()
 		dstDir := t.TempDir()
 		testFiles := []string{
@@ -524,7 +524,7 @@ func TestManager_archiveFiles(t *testing.T) {
 		}
 		tester.AssertDeepEqual(t, want, archives)
 	})
-	t.Run("src!=dst, compresssion>0", func(t *testing.T) {
+	t.Run("src!=dst, compression>0", func(t *testing.T) {
 		srcDir := t.TempDir()
 		dstDir := t.TempDir()
 		testFiles := []string{
@@ -553,7 +553,7 @@ func TestManager_archiveFiles(t *testing.T) {
 		}
 		tester.AssertDeepEqual(t, want, archives)
 	})
-	t.Run("src=dst, no compresssion", func(t *testing.T) {
+	t.Run("src=dst, no compression", func(t *testing.T) {
 		srcDir := t.TempDir()
 		dstDir := srcDir
 		testFiles := []string{
@@ -582,7 +582,7 @@ func TestManager_archiveFiles(t *testing.T) {
 		}
 		tester.AssertDeepEqual(t, want, archives)
 	})
-	t.Run("src=dst, compresssion<0", func(t *testing.T) {
+	t.Run("src=dst, compression<0", func(t *testing.T) {
 		srcDir := t.TempDir()
 		dstDir := srcDir
 		testFiles := []string{
@@ -611,7 +611,7 @@ func TestManager_archiveFiles(t *testing.T) {
 		}
 		tester.AssertDeepEqual(t, want, archives)
 	})
-	t.Run("src=dst, compresssion>0", func(t *testing.T) {
+	t.Run("src=dst, compression>0", func(t *testing.T) {
 		srcDir := t.TempDir()
 		dstDir := srcDir
 		testFiles := []string{
@@ -643,16 +643,16 @@ func TestManager_archiveFiles(t *testing.T) {
 	t.Run("listfile error", func(t *testing.T) {
 		tmp := t.TempDir()
 		m := &manager{
-			srcDir:  filepath.Join(tmp, "src"), // not exist
+			srcDir:  filepath.Join(tmp, "src"), // does not exist
 			dstDir:  tmp,
 			pattern: "test.%i.log",
 		}
 		err := m.archiveFiles()
 		tester.AssertEqualErr(t, &Error{Op: OpListFiles}, err)
 	})
-	t.Run("compresssion error", func(t *testing.T) {
+	t.Run("compression error", func(t *testing.T) {
 		srcDir := t.TempDir()
-		dstDir := filepath.Join(t.TempDir(), "dst") // not exist
+		dstDir := filepath.Join(t.TempDir(), "dst") // does not exist
 		testFiles := []string{
 			"test.1.log.tmp-1789874230",
 			"test.2.log.tmp-1789874240",

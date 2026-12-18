@@ -2,26 +2,28 @@ package logicalfile
 
 import "errors"
 
+// Operation names used in [Error.Op].
 const (
 	OpCompress   = "compress"
 	OpListFiles  = "list files"
-	OpRemove     = "remove file "
-	OpOpen       = "open file "
-	OpClose      = "close file "
-	OpRename     = "rename file "
+	OpRemove     = "remove file"
+	OpOpen       = "open file"
+	OpClose      = "close file"
+	OpRename     = "rename file"
 	OpArchive    = "archive"
 	OpNewManager = "new manager"
 )
 
+// Errors returned by this package.
 var (
 	ErrFileClosed = errors.New("go-logicalfile/logicalfile: file already closed")
 	ErrEmptyExt   = errors.New("go-logicalfile/logicalfile: file extension must not be empty")
 	ErrNilFunc    = errors.New("go-logicalfile/logicalfile: compression function must not be nil")
-	ErrInplace    = errors.New("go-logicalfile/logicalfile: inplace compression is not supported")
-	ErrNilWriter  = errors.New("go-logicalfile/logicalfile: inner writer is nil. cannot write")
+	ErrInplace    = errors.New("go-logicalfile/logicalfile: in-place compression is not supported")
+	ErrNilWriter  = errors.New("go-logicalfile/logicalfile: inner writer is nil; cannot write")
 )
 
-// Error is the error type.
+// Error is the error type returned by this package.
 type Error struct {
 	Inner  error  // Inner is the inner error.
 	Op     string // Op is the operation.

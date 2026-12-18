@@ -121,7 +121,7 @@ func TestFile_Write(t *testing.T) {
 		tester.AssertEqual(t, 10, n)
 		tester.AssertEqual(t, "1234567890", tp.get.String())
 		tester.AssertEqual(t, nil, err)
-		n, err = f.Write([]byte("abc")) // should be roteted
+		n, err = f.Write([]byte("abc")) // should be rotated
 		tester.AssertEqual(t, 3, n)
 		tester.AssertEqual(t, "abc", tp.get.String())
 		tester.AssertEqual(t, nil, err)
@@ -136,7 +136,7 @@ func TestFile_Write(t *testing.T) {
 		tester.AssertEqual(t, 3, n)
 		tester.AssertEqual(t, "123", tp.get.String())
 		tester.AssertEqual(t, nil, err)
-		n, err = f.Write([]byte("abc")) // should be roteted
+		n, err = f.Write([]byte("abc")) // should be rotated
 		tester.AssertEqual(t, 3, n)
 		tester.AssertEqual(t, "abc", tp.get.String())
 		tester.AssertEqual(t, nil, err)
@@ -356,7 +356,7 @@ func TestFile_cronRotate(t *testing.T) {
 		tester.AssertEqual(t, 3, n)
 		tester.AssertEqual(t, "123", tp.get.String())
 		tester.AssertEqual(t, 3, f.curBytes)
-		f.Close() // Rotation in cron job canceled
+		f.Close() // The scheduled rotation is canceled.
 		tester.AssertEqual(t, 0, f.curBytes)
 		tester.AssertEqual(t, "123", tp.put.String())
 	})

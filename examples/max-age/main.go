@@ -8,35 +8,35 @@ import (
 	"github.com/aileron-projects/go-logicalfile"
 )
 
-// Use last modified time to calculate file ages.
+// Use the last modification time to calculate file ages.
 var config1 = &logicalfile.FileConfig{
 	DstDir:       "./logs",
 	Pattern:      "application.%i.log",
 	MaxAge:       30 * time.Second,
-	UseParsedAge: false, // Use last modified time.
-	MaxBytes:     500,   // for single file
+	UseParsedAge: false, // Use the last modification time.
+	MaxBytes:     500,   // For a single file.
 }
 
-// Use timestamp parsed from file name to calculate file ages.
-// Timestamp points the time when files are archived.
+// Use the timestamp parsed from the file name to calculate file ages.
+// The timestamp is the time when the file was archived.
 var config2 = &logicalfile.FileConfig{
 	DstDir:       "./logs",
 	Pattern:      "application.%Y-%M-%D.%h-%m-%s.log",
-	ActiveFile:   "application.log", // set non-empty
+	ActiveFile:   "application.log", // Set.
 	MaxAge:       30 * time.Second,
-	UseParsedAge: true, // Parse timestamp from filename.
-	MaxBytes:     500,  // for single file
+	UseParsedAge: true, // Parse the timestamp from the file name.
+	MaxBytes:     500,  // For a single file.
 }
 
-// Use timestamp parsed from file name to calculate file ages.
-// Timestamp points the time when files are created.
+// Use the timestamp parsed from the file name to calculate file ages.
+// The timestamp is the time when the file was created.
 var config3 = &logicalfile.FileConfig{
 	DstDir:       "./logs",
 	Pattern:      "application.%Y-%M-%D.%h-%m-%s.log",
-	ActiveFile:   "", // do not set
+	ActiveFile:   "", // Not set.
 	MaxAge:       30 * time.Second,
-	UseParsedAge: true, // Parse timestamp from filename.
-	MaxBytes:     500,  // for single file
+	UseParsedAge: true, // Parse the timestamp from the file name.
+	MaxBytes:     500,  // For a single file.
 }
 
 func main() {
@@ -54,7 +54,7 @@ func main() {
 	for {
 		counter++
 		t := time.Now().Format("15:04:05.000")
-		fmt.Fprintf(f, "%04d: %s %s\n", counter, t, strings.Repeat("1234567890", 3)) // 50 bytes in a row.
-		time.Sleep(500 * time.Millisecond)                                           // 100 bytes in a second.
+		fmt.Fprintf(f, "%04d: %s %s\n", counter, t, strings.Repeat("1234567890", 3)) // 50 bytes per line.
+		time.Sleep(500 * time.Millisecond)                                           // 100 bytes per second.
 	}
 }

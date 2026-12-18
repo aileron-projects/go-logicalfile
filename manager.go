@@ -17,21 +17,21 @@ import (
 // ManagerConfig is the configuration for the physical file manager.
 type ManagerConfig struct {
 	// MaxAge is the maximum age of archived files to keep.
-	// Zero or negative value means no limit.
-	// Age is calculated based on the last modified time
+	// Zero or a negative value means no limit.
+	// The age is calculated from the last modification time
 	// obtained by [io/fs.FileInfo].ModTime().
-	// Set UseParsedAge to true to calculate ages using
+	// Set UseParsedAge to true to calculate ages from
 	// the time parsed from archived file names.
 	MaxAge time.Duration
 	// MaxHistory is the maximum number of archived files to keep.
-	// Zero or negative value means no limit.
+	// Zero or a negative value means no limit.
 	MaxHistory int
 	// MaxTotalBytes is the maximum total size in bytes of archived files to keep.
 	// Zero means no limit.
 	MaxTotalBytes uint64
-	// UseParsedAge, if true, calculates file ages based on the time
+	// UseParsedAge, if true, calculates file ages from the time
 	// parsed from archived file names.
-	// Note that the Pattern must contain time specifiers.
+	// Note that Pattern must contain time specifiers.
 	// Missing time components are initialized to their minimum values.
 	// If %Y is not in the Pattern, it will be 1.
 	// If %M is not in the Pattern, it will be 1 (January).
@@ -56,31 +56,31 @@ type ManagerConfig struct {
 	// If Pattern is empty, ActiveFile is used as the pattern.
 	// ".%i" is inserted before the extension when the pattern
 	// contains none of the time or index specifiers.
-	// The following specifiers can be used in the pattern.
-	//	%Y : YYYY 4 digits year. 0 <= YYYY
-	//	%M : MM 2 digits month. 1 <= MM <= 12
-	//	%D : DD 2 digits day of month. 1 <= DD <= 31
-	//	%h : hh 2 digits hour. 0 <= hh <= 23
-	//	%m : mm 2 digits minute. 0 <= mm <= 59
-	//	%s : ss 2 digits second. 0 <= ss <= 59
-	//	%u : unix second with free digits. 0 <= unix
-	//	%i : index with free digits. 0 <= index
+	// The following specifiers can be used in the pattern:
+	//	%Y : YYYY 4-digit year. 0 <= YYYY
+	//	%M : MM 2-digit month. 1 <= MM <= 12
+	//	%D : DD 2-digit day of the month. 1 <= DD <= 31
+	//	%h : hh 2-digit hour. 0 <= hh <= 23
+	//	%m : mm 2-digit minute. 0 <= mm <= 59
+	//	%s : ss 2-digit second. 0 <= ss <= 59
+	//	%u : Unix time in seconds, any number of digits. 0 <= unix
+	//	%i : index, any number of digits. 0 <= index
 	//	%H : hostname
-	//	%U : user id. "-1" on windows.
-	//	%G : user group id. "-1" on windows.
-	//	%p : pid (process id)
-	//	%P : ppid (parent process id)
+	//	%U : user ID. "-1" on Windows.
+	//	%G : group ID. "-1" on Windows.
+	//	%p : PID (process ID)
+	//	%P : PPID (parent process ID)
 	Pattern string
 	// ActiveFile is the name of the file to write to.
 	// ActiveFile is optional. Set it to write to a fixed file name.
 	// If empty, each physical file is created with a name generated from Pattern.
 	// ActiveFile must not contain directories.
-	// The following specifiers can be used in the name.
+	// The following specifiers can be used in the name:
 	//	%H : hostname
-	//	%U : user id. "-1" on windows.
-	//	%G : user group id. "-1" on windows.
-	//	%p : pid (process id)
-	//	%P : ppid (parent process id)
+	//	%U : user ID. "-1" on Windows.
+	//	%G : group ID. "-1" on Windows.
+	//	%p : PID (process ID)
+	//	%P : PPID (parent process ID)
 	ActiveFile string
 }
 
@@ -102,7 +102,7 @@ func newManager(c ManagerConfig) (*manager, *Error) {
 	if pattern == "" {
 		return nil, &Error{Op: OpNewManager, Msg: "Pattern must not be empty"}
 	}
-	// Add '%i' when no specifier found.
+	// Add '%i' when no time or index specifier is found.
 	if _, _, char := scanFormat(pattern); char == 0x00 || !bytes.ContainsAny([]byte{char}, "YMDhmsui") {
 		ext := filepath.Ext(pattern)
 		pattern = strings.TrimSuffix(pattern, ext) + ".%i" + ext
@@ -131,11 +131,11 @@ func newManager(c ManagerConfig) (*manager, *Error) {
 		activeFile:  activeFile,
 		activeFiles: map[string]struct{}{},
 	}
-	if err := m.manageArchives(); err != nil { // Manage to update index.
+	if err := m.manageArchives(); err != nil { // Manage archives to update the index.
 		return nil, err
 	}
 	m.Wait()
-	if err := m.archiveFiles(); err != nil { // May be remains.
+	if err := m.archiveFiles(); err != nil { // Archive files left from a previous run, if any.
 		return nil, err
 	}
 	if err := m.manageArchives(); err != nil { // Manage again.
@@ -158,30 +158,30 @@ func newManager(c ManagerConfig) (*manager, *Error) {
 type manager struct {
 	mu sync.Mutex
 	// maxAge is the maximum age of the archived files.
-	// Files older than this age will be removed.
+	// Files older than this age are removed.
 	// Zero or negative means no limit.
 	maxAge time.Duration
 	// maxHistory is the maximum number of the archived files.
 	// If the number of archived files exceeds this value,
-	// archived files are removed from the oldest one.
+	// archived files are removed, starting from the oldest one.
 	// Zero or negative means no limit.
 	maxHistory int
 	// maxTotal is the maximum total size in bytes of the archived files.
 	// Zero means no limit.
 	maxTotal uint64
-	// useParsedAge, if true, calculates file ages based on the time
+	// useParsedAge, if true, calculates file ages from the time
 	// parsed from archived file names.
 	useParsedAge bool
 	// compressLv is the compression level.
 	// Zero means no compression.
 	compressLv int
 	// srcDir is the source directory.
-	// Files will be moved from srcDir to dstDir when archiving them.
-	// Current working directory is used if empty.
+	// Files are moved from srcDir to dstDir when they are archived.
+	// The current working directory is used if empty.
 	srcDir string
 	// dstDir is the destination directory.
-	// Files will be moved from srcDir to dstDir when archiving them.
-	// Current working directory is used if empty.
+	// Files are moved from srcDir to dstDir when they are archived.
+	// The current working directory is used if empty.
 	dstDir string
 	// pattern is the name pattern of archived files.
 	pattern string

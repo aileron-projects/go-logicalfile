@@ -59,14 +59,14 @@ func NewFile(c *FileConfig) (*File, error) {
 		fallback:    fallback,
 		closed:      make(chan struct{}),
 	}
-	f.cronRotate() // run cron job to rotate in another goroutine if any.
+	f.cronRotate() // Run the scheduled rotation in another goroutine, if configured.
 	return f, f.Rotate()
 }
 
 // File is a logical file.
 type File struct {
 	mu sync.Mutex
-	// provider provides writer.
+	// provider provides the physical files.
 	provider FileProvider
 	// writer is the current target writer.
 	writer io.Writer
@@ -74,7 +74,7 @@ type File struct {
 	// The writer is renewed using the provider before exceeding the size.
 	// Zero means no limit, which means no size-based rotation.
 	maxBytes uint64
-	// curBytes is the current bytes written to the writer.
+	// curBytes is the number of bytes written to the writer.
 	curBytes uint64
 	// rotateAt optionally specifies the time to rotate.
 	rotateAt func() time.Time
@@ -93,7 +93,7 @@ type File struct {
 // Write writes the given data to the file.
 // It will be immediately written to the underlying physical file.
 // Write implements [io.Writer.Write].
-// Write is safe for concurrent call.
+// Write is safe for concurrent use.
 func (f *File) Write(b []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -103,7 +103,7 @@ func (f *File) Write(b []byte) (int, error) {
 	default:
 	}
 	if f.maxBytes > 0 && (f.curBytes >= f.maxBytes || uint64(len(b)) > f.maxBytes-f.curBytes) {
-		if err := f.rotate(); err != nil { // Write should not depends on the rotate error.
+		if err := f.rotate(); err != nil { // Write should not depend on the rotate error.
 			f.handleError(err)
 			return f.fallback(b) // Fallback if non nil.
 		}
@@ -136,7 +136,7 @@ func (f *File) Close() error {
 	default:
 		close(f.closed)
 	}
-	defer f.provider.Wait() // Block until rotation finished.
+	defer f.provider.Wait() // Block until the archiving finishes.
 
 	put := f.writer // return the writer
 	f.writer = nil  // reset

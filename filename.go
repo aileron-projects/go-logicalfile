@@ -12,12 +12,12 @@ import (
 
 // fileInfo is the file information of archived files.
 type fileInfo struct {
-	name    string        // name is the file name. '/' not contained.
-	path    string        // path is the file path. '/' may be contained.
+	name    string        // name is the file name. It does not contain '/'.
+	path    string        // path is the file path. It may contain '/'.
 	size    uint64        // size is the file size in bytes.
-	created time.Time     // created is the created timestamp. created can be zero.
-	age     time.Duration // age is the file age based on the created time. age can be zero.
-	index   uint64        // index is the incremental index number. index can be zero.
+	created time.Time     // created is the time parsed from the file name. It can be zero.
+	age     time.Duration // age is the file age. It can be zero.
+	index   uint64        // index is the incremental index number. It can be zero.
 }
 
 // listFiles returns the info of the files in the dir whose names
@@ -44,14 +44,13 @@ func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool
 		}
 		var age time.Duration
 		if parsedAge || !created.IsZero() {
-
 			age = now.Sub(created)
 		} else {
 			age = now.Sub(info.ModTime())
 		}
 		fileInfo := &fileInfo{
 			name:    entry.Name(),
-			path:    filepath.Join(dir, entry.Name()), // On windows, '\' is used.
+			path:    filepath.Join(dir, entry.Name()), // On Windows, '\' is used.
 			size:    uint64(info.Size()),
 			created: created,
 			age:     age,
@@ -73,15 +72,15 @@ func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool
 
 // replaceFixedParams replaces the following format specifiers with their values.
 //   - %H : hostname
-//   - %U : user id. "-1" on windows.
-//   - %G : user group id. "-1" on windows.
-//   - %p : pid (process id)
-//   - %P : ppid (parent process id)
+//   - %U : user ID. "-1" on Windows.
+//   - %G : group ID. "-1" on Windows.
+//   - %p : PID (process ID)
+//   - %P : PPID (parent process ID)
 func replaceFixedParams(pattern string) string {
 	hostname, _ := os.Hostname()
 	pattern = strings.ReplaceAll(pattern, "%H", hostname)
-	pattern = strings.ReplaceAll(pattern, "%U", strconv.Itoa(os.Getuid()))  // -1 on windows.
-	pattern = strings.ReplaceAll(pattern, "%G", strconv.Itoa(os.Getegid())) // -1 on windows.
+	pattern = strings.ReplaceAll(pattern, "%U", strconv.Itoa(os.Getuid()))  // -1 on Windows.
+	pattern = strings.ReplaceAll(pattern, "%G", strconv.Itoa(os.Getegid())) // -1 on Windows.
 	pattern = strings.ReplaceAll(pattern, "%p", strconv.Itoa(os.Getpid()))
 	pattern = strings.ReplaceAll(pattern, "%P", strconv.Itoa(os.Getppid()))
 	return pattern
@@ -89,18 +88,18 @@ func replaceFixedParams(pattern string) string {
 
 // formatFileName returns the file name generated from the format.
 // Use [parseTimeIndex] to parse time and index from file names.
-// Timezone is always [time.Local].
+// The time zone is always [time.Local].
 //
 // Allowed format specifiers are:
 //
-//	%Y : YYYY 4 digits year. 0 <= YYYY
-//	%M : MM 2 digits month. 1 <= MM <= 12
-//	%D : DD 2 digits day of month. 1 <= DD <= 31
-//	%h : hh 2 digits hour. 0 <= hh <= 23
-//	%m : mm 2 digits minute. 0 <= mm <= 59
-//	%s : ss 2 digits second. 0 <= ss <= 59
-//	%u : unix second with free digits. 0 <= unix
-//	%i : index with free digits. 0 <= index
+//	%Y : YYYY 4-digit year. 0 <= YYYY
+//	%M : MM 2-digit month. 1 <= MM <= 12
+//	%D : DD 2-digit day of the month. 1 <= DD <= 31
+//	%h : hh 2-digit hour. 0 <= hh <= 23
+//	%m : mm 2-digit minute. 0 <= mm <= 59
+//	%s : ss 2-digit second. 0 <= ss <= 59
+//	%u : Unix time in seconds, any number of digits. 0 <= unix
+//	%i : index, any number of digits. 0 <= index
 func formatFileName(format string, t time.Time, index uint64) (str string, ok bool) {
 	var builder strings.Builder
 	builder.Grow(len(format) + 5) // Add +5 just in case.
@@ -132,7 +131,7 @@ func formatFileName(format string, t time.Time, index uint64) (str string, ok bo
 		case 'i':
 			_, _ = fmt.Fprint(&builder, strconv.FormatUint(index, 10))
 		default:
-			return "", false // Invalid '%'.
+			return "", false // Unsupported format specifier.
 		}
 	}
 	return builder.String(), true
@@ -144,7 +143,7 @@ func formatFileName(format string, t time.Time, index uint64) (str string, ok bo
 // Use [formatFileName] to generate file names that match the format.
 // The time zone of the parsed time is always [time.Local].
 // If the format contains both '%u' and other time specifiers,
-// the unix time is used as the returned time t.
+// the Unix time is used as the returned time t.
 // Time components that are not in the format are treated as zero.
 // For example, when the format has '%Y-%M-%D', the hour, minute and second
 // ('%h', '%m' and '%s') are treated as zero.
@@ -153,14 +152,14 @@ func formatFileName(format string, t time.Time, index uint64) (str string, ok bo
 //
 // Allowed format specifiers are:
 //
-//   - %Y : YYYY 4 digits year. 0 <= YYYY
-//   - %M : MM 2 digits month. 1 <= MM <= 12
-//   - %D : DD 2 digits day of month. 1 <= DD <= 31
-//   - %h : hh 2 digits hour. 0 <= hh <= 23
-//   - %m : mm 2 digits minute. 0 <= mm <= 59
-//   - %s : ss 2 digits second. 0 <= ss <= 59
-//   - %u : unix second with free digits. 0 <= unix
-//   - %i : index with free digits. 0 <= index
+//   - %Y : YYYY 4-digit year. 0 <= YYYY
+//   - %M : MM 2-digit month. 1 <= MM <= 12
+//   - %D : DD 2-digit day of the month. 1 <= DD <= 31
+//   - %h : hh 2-digit hour. 0 <= hh <= 23
+//   - %m : mm 2-digit minute. 0 <= mm <= 59
+//   - %s : ss 2-digit second. 0 <= ss <= 59
+//   - %u : Unix time in seconds, any number of digits. 0 <= unix
+//   - %i : index, any number of digits. 0 <= index
 func parseTimeIndex(format, str string) (t time.Time, index uint64, ok bool) {
 	var prefix string
 	var char byte
@@ -257,10 +256,10 @@ func scanNumber(str string, digit int) (num uint64, rest string, ok bool) {
 		break
 	}
 	if digit <= 0 {
-		digit = n // Use all available numbers.
+		digit = n // Use all available digits.
 	} else {
 		if n < digit {
-			return 0, "", false // Insufficient number.
+			return 0, "", false // Not enough digits.
 		}
 	}
 	// Both "123" and "0123" are allowed.

@@ -8,7 +8,7 @@ import (
 )
 
 func main() {
-	// Create config with no physical file rotations.
+	// Create a config without physical file rotation.
 	config := &logicalfile.FileConfig{
 		DstDir:     "./logs",
 		ActiveFile: "application.log",
@@ -20,11 +20,11 @@ func main() {
 	}
 	defer f.Close()
 
-	// Use logical file for log output.
+	// Use the logical file for log output.
 	log.SetOutput(f)
 
 	for {
-		log.Println("hello, gopher !!")
+		log.Println("hello, gopher!")
 		time.Sleep(time.Second)
 	}
 }

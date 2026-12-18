@@ -22,7 +22,7 @@ func main() {
 		Pattern:    "application.%i.log",
 		ActiveFile: "application.log",
 		MaxHistory: 3,
-		MaxBytes:   500, // for single file
+		MaxBytes:   500, // For a single file.
 		CompressLv: gzip.BestCompression,
 	}
 
@@ -36,7 +36,7 @@ func main() {
 	for {
 		counter++
 		t := time.Now().Format("15:04:05.000")
-		fmt.Fprintf(f, "%04d: %s %s\n", counter, t, strings.Repeat("1234567890", 3)) // 50 bytes in a row.
+		fmt.Fprintf(f, "%04d: %s %s\n", counter, t, strings.Repeat("1234567890", 3)) // 50 bytes per line.
 		select {
 		case <-time.After(500 * time.Millisecond):
 		case <-sigCtx.Done():
