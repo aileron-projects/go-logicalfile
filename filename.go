@@ -17,15 +17,16 @@ type fileInfo struct {
 	size    uint64        // size is the file size in bytes.
 	created time.Time     // created is the time parsed from the file name. It can be zero.
 	age     time.Duration // age is the file age. It can be zero.
-	index   uint64        // index is the incremental index number. It can be zero.
+	serial  uint64        // serial is the serial number of %I. It can be zero.
+	index   uint64        // index is the index number of %i. It can be zero.
 }
 
 // listFiles returns the info of the files in the dir whose names
 // match the given pattern.
-// The pattern must be valid for [parseTimeIndex].
+// The pattern must be valid for [parseFileName].
 // It does not search sub-directories of the dir.
 // The returned slice is sorted from the newest file to the oldest,
-// by age and then by index.
+// by age, then by serial number (%I) and then by index (%i).
 // If parsedAge is true, ages are calculated from the time parsed from
 // the file names. Otherwise, or if the time cannot be parsed because
 // the pattern does not have a date, the last modification time is used.
@@ -41,7 +42,7 @@ func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool
 		if !entry.Type().IsRegular() || err != nil {
 			continue
 		}
-		created, index, ok := parseTimeIndex(pattern, entry.Name())
+		created, serial, index, ok := parseFileName(pattern, entry.Name())
 		if !ok {
 			continue
 		}
@@ -59,6 +60,7 @@ func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool
 			size:    uint64(info.Size()),
 			created: created,
 			age:     age,
+			serial:  serial,
 			index:   index,
 		}
 		if exclude != nil && exclude(fileInfo) {
@@ -69,6 +71,9 @@ func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool
 	sort.SliceStable(files, func(i, j int) bool {
 		if files[i].age != files[j].age {
 			return files[i].age < files[j].age
+		}
+		if files[i].serial != files[j].serial {
+			return files[i].serial > files[j].serial
 		}
 		return files[i].index > files[j].index
 	})
@@ -92,7 +97,7 @@ func replaceFixedParams(pattern string) string {
 }
 
 // formatFileName returns the file name generated from the format.
-// Use [parseTimeIndex] to parse time and index from file names.
+// Use [parseFileName] to parse the time and numbers from file names.
 // The time zone is always [time.Local].
 //
 // Allowed format specifiers are:
@@ -104,8 +109,9 @@ func replaceFixedParams(pattern string) string {
 //	%m : mm 2-digit minute. 0 <= mm <= 59
 //	%s : ss 2-digit second. 0 <= ss <= 59
 //	%u : Unix time in seconds, any number of digits. 0 <= unix
+//	%I : serial number, any number of digits. 0 <= serial
 //	%i : index, any number of digits. 0 <= index
-func formatFileName(format string, t time.Time, index uint64) (str string, ok bool) {
+func formatFileName(format string, t time.Time, serial, index uint64) (str string, ok bool) {
 	var builder strings.Builder
 	builder.Grow(len(format) + 5) // Add +5 just in case.
 	var prefix string
@@ -133,6 +139,8 @@ func formatFileName(format string, t time.Time, index uint64) (str string, ok bo
 			_, _ = fmt.Fprintf(&builder, "%02d", t.Second())
 		case 'u':
 			_, _ = fmt.Fprint(&builder, strconv.FormatInt(t.Unix(), 10))
+		case 'I':
+			_, _ = fmt.Fprint(&builder, strconv.FormatUint(serial, 10))
 		case 'i':
 			_, _ = fmt.Fprint(&builder, strconv.FormatUint(index, 10))
 		default:
@@ -142,8 +150,9 @@ func formatFileName(format string, t time.Time, index uint64) (str string, ok bo
 	return builder.String(), true
 }
 
-// parseTimeIndex parses the time and index from str using the format.
-// It returns the parsed time and index with true when str matches the format,
+// parseFileName parses the time and numbers from str using the format.
+// It returns the parsed time t, the serial number of %I and
+// the index of %i with true when str matches the format,
 // and false when it does not.
 // Use [formatFileName] to generate file names that match the format.
 // The time zone of the parsed time is always [time.Local].
@@ -164,15 +173,16 @@ func formatFileName(format string, t time.Time, index uint64) (str string, ok bo
 //   - %m : mm 2-digit minute. 0 <= mm <= 59
 //   - %s : ss 2-digit second. 0 <= ss <= 59
 //   - %u : Unix time in seconds, any number of digits. 0 <= unix
+//   - %I : serial number, any number of digits. 0 <= serial
 //   - %i : index, any number of digits. 0 <= index
-func parseTimeIndex(format, str string) (t time.Time, index uint64, ok bool) {
+func parseFileName(format, str string) (t time.Time, serial, index uint64, ok bool) {
 	var prefix string
 	var char byte
 	var year, month, day, hour, minute, second, unix uint64
 	for format != "" {
 		prefix, format, char = scanFormat(format)
 		if !strings.HasPrefix(str, prefix) {
-			return time.Time{}, 0, false
+			return time.Time{}, 0, 0, false
 		}
 		str = strings.TrimPrefix(str, prefix)
 		if char == 0x00 {
@@ -194,24 +204,26 @@ func parseTimeIndex(format, str string) (t time.Time, index uint64, ok bool) {
 			second, str, ok = scanNumber(str, 2)
 		case 'u':
 			unix, str, ok = scanNumber(str, -1) // Free digits.
+		case 'I':
+			serial, str, ok = scanNumber(str, -1) // Free digits.
 		case 'i':
 			index, str, ok = scanNumber(str, -1) // Free digits.
 		default:
 			ok = false // Unsupported format specifier.
 		}
 		if !ok {
-			return time.Time{}, 0, false
+			return time.Time{}, 0, 0, false
 		}
 	}
 	if month > 12 || day > 31 || hour > 23 || minute > 59 || second > 59 {
-		return time.Time{}, 0, false // Invalid number.
+		return time.Time{}, 0, 0, false // Invalid number.
 	}
 	if unix > 0 {
 		t = time.Unix(int64(unix), 0)
 	} else if year > 0 && month > 0 && day > 0 {
 		t = time.Date(int(year), time.Month(month), int(day), int(hour), int(minute), int(second), 0, time.Local)
 	}
-	return t, index, str == "" && format == ""
+	return t, serial, index, str == "" && format == ""
 }
 
 // scanFormat scans the format string and identifies the first format specifier
