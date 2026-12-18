@@ -488,6 +488,34 @@ func TestManager_manageArchives(t *testing.T) {
 		want := []string{}
 		tester.AssertDeepEqual(t, want, archives)
 	})
+	t.Run("maxTotal removes all older files", func(t *testing.T) {
+		// Once a file does not fit in maxTotal, it and all older files must be
+		// removed, even if the older files are small enough to fit.
+		dstDir := t.TempDir()
+		sizes := map[string]int{ // test.4.log is the newest.
+			"test.1.log": 10,
+			"test.2.log": 10,
+			"test.3.log": 80, // 30+80 > 100, so this and older files are removed.
+			"test.4.log": 30,
+		}
+		// Use the same modification time for all files,
+		// so that they are sorted only by the index.
+		modTime := time.Now()
+		for name, size := range sizes {
+			path := filepath.Join(dstDir, name)
+			tester.AssertEqual(t, nil, os.WriteFile(path, make([]byte, size), 0o600))
+			tester.AssertEqual(t, nil, os.Chtimes(path, modTime, modTime))
+		}
+		m := &manager{
+			dstDir:   dstDir,
+			pattern:  "test.%i.log",
+			maxTotal: 100,
+		}
+		err := m.manageArchives()
+		tester.AssertEqual(t, (*Error)(nil), err)
+		archives := listTestFiles(t, dstDir)
+		tester.AssertDeepEqual(t, []string{"test.4.log"}, archives)
+	})
 	t.Run("compressed file", func(t *testing.T) {
 		dstDir := t.TempDir()
 		testFiles := []string{

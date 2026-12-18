@@ -37,6 +37,8 @@ type ManagerConfig struct {
 	// Zero or a negative value means no limit.
 	MaxHistory int
 	// MaxTotalBytes is the maximum total size in bytes of archived files to keep.
+	// Archived files are kept from the newest one. Once the total size exceeds
+	// the limit, that file and all older files are removed.
 	// Zero means no limit.
 	MaxTotalBytes uint64
 	// UseParsedAge, if true, calculates file ages from the time
@@ -295,6 +297,7 @@ func (m *manager) manageArchives() *Error {
 	}
 	var errs []error
 	totalSize := uint64(0)
+	exceeded := false // exceeded becomes true once the total size exceeds maxTotal.
 	for i, file := range files {
 		if m.maxHistory > 0 && i >= m.maxHistory {
 			errs = appendNonNil(errs, os.Remove(file.path))
@@ -304,7 +307,11 @@ func (m *manager) manageArchives() *Error {
 			errs = appendNonNil(errs, os.Remove(file.path))
 			continue
 		}
-		if m.maxTotal > 0 && (m.maxTotal < file.size || totalSize > m.maxTotal-file.size) {
+		// files are sorted from the newest to the oldest.
+		// Once a file does not fit in maxTotal, remove it and all older files,
+		// even if some older files are small enough to fit.
+		if m.maxTotal > 0 && (exceeded || m.maxTotal < file.size || totalSize > m.maxTotal-file.size) {
+			exceeded = true
 			errs = appendNonNil(errs, os.Remove(file.path))
 			continue
 		}
