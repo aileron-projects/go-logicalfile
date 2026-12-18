@@ -296,7 +296,9 @@ func TestFile_backgroundError(t *testing.T) {
 			mu.Lock()
 			errs = append(errs, err)
 			mu.Unlock()
-			fmt.Fprintln(f, err) // Write to the file itself like log.Println.
+			// Write to the file itself like log.Println. It returns ErrFileClosed
+			// after Close, which is ignored as log.Println does.
+			_, _ = fmt.Fprintln(f, err)
 		},
 	})
 	tester.AssertEqual(t, nil, err)
