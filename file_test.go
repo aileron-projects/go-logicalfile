@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -39,6 +40,23 @@ func TestNewFile(t *testing.T) {
 		tester.AssertEqualErr(t, nil, err)
 		f.handleError(nil)
 		tester.AssertEqual(t, true, called)
+		f.Close()
+	})
+	t.Run("default error handler", func(t *testing.T) {
+		// The default handler must not use the log package. The file is often
+		// set by log.SetOutput, and then log.Println would write to the file
+		// itself while Write holds the lock of the file, which deadlocks.
+		var buf bytes.Buffer
+		log.SetOutput(&buf)
+		defer log.SetOutput(os.Stderr)
+		f, err := NewFile(&FileConfig{
+			SrcDir:  t.TempDir(),
+			DstDir:  t.TempDir(),
+			Pattern: "test.log",
+		})
+		tester.AssertEqualErr(t, nil, err)
+		f.handleError(errors.New("test error")) // Written to os.Stderr.
+		tester.AssertEqual(t, "", buf.String())
 		f.Close()
 	})
 	t.Run("custom fallback writer", func(t *testing.T) {

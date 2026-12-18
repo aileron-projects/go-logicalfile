@@ -1,4 +1,4 @@
-<!-- markdownlint-disable MD033 MD041 -->
+<!-- markdownlint-disable MD013 MD033 MD041 -->
 
 <div align="center">
 
@@ -137,7 +137,9 @@ and [examples/max-age/](./examples/max-age/) for details.
 ## Error handling
 
 When rotation or writing to the physical file fails, the error is passed to `HandleError`
-(default: `log.Println`) and the data is written to `Fallback` (default: `os.Stderr`) instead.
+(default: written to `os.Stderr` with the date and time) and the data is written to `Fallback` (default: `os.Stderr`) instead.
+`HandleError` must not write to the logical file itself, for example with `log.Println`
+when the file is set by `log.SetOutput`. It deadlocks.
 After `Close`, `Write` and `Rotate` return `ErrFileClosed`.
 
 ## Docs & Examples
