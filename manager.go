@@ -321,7 +321,7 @@ func (m *manager) archiveFiles() *Error {
 		name, _, _ := strings.CutLast(file.name, ".tmp-")
 		dstPath := filepath.Join(m.dstDir, name)
 		if m.compressLv == 0 {
-			errs = appendNonNil(errs, os.Rename(file.path, dstPath))
+			errs = appendNonNil(errs, moveFile(file.path, dstPath))
 			continue
 		}
 		errs = appendNonNil(errs, compressFile(file.path, dstPath+compressExt, m.compressLv))
