@@ -26,6 +26,9 @@ type fileInfo struct {
 // It does not search sub-directories of the dir.
 // The returned slice is sorted from the newest file to the oldest,
 // by age and then by index.
+// If parsedAge is true, ages are calculated from the time parsed from
+// the file names. Otherwise, or if the time cannot be parsed because
+// the pattern does not have a date, the last modification time is used.
 func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool) ([]*fileInfo, *Error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -42,8 +45,10 @@ func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool
 		if !ok {
 			continue
 		}
+		// created is zero when the pattern contains neither %u
+		// nor all of %Y, %M and %D. Use the modification time in that case.
 		var age time.Duration
-		if parsedAge || !created.IsZero() {
+		if parsedAge && !created.IsZero() {
 			age = now.Sub(created)
 		} else {
 			age = now.Sub(info.ModTime())

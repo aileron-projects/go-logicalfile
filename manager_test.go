@@ -349,6 +349,23 @@ func TestManager_manageArchives(t *testing.T) {
 		want := []string{}
 		tester.AssertDeepEqual(t, want, archives)
 	})
+	t.Run("maxAge with parsedAge but no date", func(t *testing.T) {
+		// The Pattern has no date, so the modification time is used
+		// even if useParsedAge is true. The new files must not be removed.
+		dstDir := t.TempDir()
+		testFiles := []string{"test.10-20-30.1.log", "test.10-20-31.2.log"}
+		createTestFiles(t, dstDir, testFiles)
+		m := &manager{
+			dstDir:       dstDir,
+			pattern:      "test.%h-%m-%s.%i.log",
+			useParsedAge: true,
+			maxAge:       time.Hour,
+		}
+		err := m.manageArchives()
+		tester.AssertEqual(t, (*Error)(nil), err)
+		archives := listTestFiles(t, dstDir)
+		tester.AssertDeepEqual(t, testFiles, archives)
+	})
 	t.Run("maxAge remove none", func(t *testing.T) {
 		dstDir := t.TempDir()
 		now := time.Now()

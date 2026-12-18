@@ -3,6 +3,7 @@ package logicalfile
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -63,6 +64,59 @@ func TestListFiles(t *testing.T) {
 				tester.AssertEqual(t, tc.files[i].index, files[i].index)
 				tester.AssertEqual(t, tc.files[i].created, files[i].created)
 			}
+		})
+	}
+}
+
+// TestListFiles_age checks which time is used to calculate file ages.
+// The time parsed from the file name is used only when parsedAge is true
+// and the pattern has a date (%u, or all of %Y, %M and %D).
+// Otherwise, the last modification time is used.
+//
+// The test files are in testdata/listfiles/ with the "age-" prefix.
+// Their modification time is the time when they were checked out,
+// because git does not keep it. So the expected modification time
+// is read from the file when the test runs.
+func TestListFiles_age(t *testing.T) {
+	t.Parallel()
+	const dir = "testdata/listfiles/"
+	parsed := time.Date(2020, 1, 1, 0, 0, 0, 0, time.Local)
+
+	testCases := map[string]struct {
+		file, pattern string
+		parsedAge     bool
+		useModTime    bool      // If true, the age must be calculated from the modification time.
+		parsed        time.Time // The parsed time that the age must be calculated from if useModTime is false.
+	}{
+		"parsedAge with date":          {file: "age-date.2020-01-01.txt", pattern: "age-date.%Y-%M-%D.txt", parsedAge: true, parsed: parsed},
+		"parsedAge with unix":          {file: "age-unix.1577836800.txt", pattern: "age-unix.%u.txt", parsedAge: true, parsed: time.Unix(1577836800, 0)},
+		"parsedAge missing time is 00": {file: "age-hour.2020-01-01-10.txt", pattern: "age-hour.%Y-%M-%D-%h.txt", parsedAge: true, parsed: parsed.Add(10 * time.Hour)},
+		"parsedAge without date":       {file: "age-nodate.10-20-30.txt", pattern: "age-nodate.%h-%m-%s.txt", parsedAge: true, useModTime: true},
+		"parsedAge without day":        {file: "age-noday.2020-01.txt", pattern: "age-noday.%Y-%M.txt", parsedAge: true, useModTime: true},
+		"parsedAge without time spec":  {file: "age-index.1.txt", pattern: "age-index.%i.txt", parsedAge: true, useModTime: true},
+		"no parsedAge with date":       {file: "age-date.2020-01-01.txt", pattern: "age-date.%Y-%M-%D.txt", parsedAge: false, useModTime: true},
+		"no parsedAge without date":    {file: "age-nodate.10-20-30.txt", pattern: "age-nodate.%h-%m-%s.txt", parsedAge: false, useModTime: true},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			want := tc.parsed
+			if tc.useModTime {
+				info, err := os.Stat(filepath.Join(dir, tc.file))
+				tester.AssertEqual(t, nil, err)
+				want = info.ModTime()
+			}
+
+			before := time.Now()
+			files, err := listFiles(dir, tc.pattern, tc.parsedAge, nil)
+			after := time.Now()
+			tester.AssertEqual(t, (*Error)(nil), err)
+			tester.AssertEqual(t, 1, len(files))
+			tester.AssertEqual(t, tc.file, files[0].name)
+			// listFiles calculates the age with its own time.Now(),
+			// which is between before and after.
+			age := files[0].age
+			tester.AssertEqual(t, true, before.Sub(want) <= age && age <= after.Sub(want))
 		})
 	}
 }
