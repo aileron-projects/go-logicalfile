@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,6 +85,14 @@ type ManagerConfig struct {
 	// "app.20250101.2.log", and then "app.20250102.1.log" on the next day.
 	// Both numbers continue from the existing archived files.
 	//
+	// Archived files are never overwritten. If an archived file with the same
+	// name already exists, "_n" (n = 1, 2, ...) is inserted before the extension.
+	// For example, "app.%Y%M%D.log" generates "app.20250101.log",
+	// "app.20250101_1.log" and "app.20250101_2.log" when it is rotated
+	// three times in a day. The extension is the one returned by [filepath.Ext].
+	// "_n" is added at the end when the extension contains specifiers,
+	// such as "app.%i". Files with "_n" are also managed as archived files.
+	//
 	// The order of archived files, from the newest to the oldest,
 	// is decided by the file names as follows:
 	//  1. %I, when the Pattern contains %I.
@@ -92,8 +101,9 @@ type ManagerConfig struct {
 	//     when they are not in the Pattern.
 	//  3. %i, when the times in the file names are the same,
 	//     or when the Pattern contains no date.
-	//  4. The last modification time, when the file names cannot decide.
-	//  5. The file name in descending order.
+	//  4. The number of "_n". The file without "_n" is the oldest.
+	//  5. The last modification time, when the file names cannot decide.
+	//  6. The file name in descending order.
 	// For example, "app.%Y%M%D.%i.log" is sorted by the date and then by %i,
 	// and "app.%i.log" is sorted by %i.
 	// %i is replaced with %I when the Pattern has a time but no date
@@ -281,8 +291,13 @@ func (m *manager) Put(w io.Writer) error {
 	if m.activeFile != "" {
 		tmpPath = filepath.Join(m.srcDir, m.nextName(time.Now()))
 	}
-	unix := strconv.FormatInt(time.Now().Unix(), 10)
-	if err := os.Rename(f.Name(), tmpPath+".tmp-"+unix); err != nil {
+	// Do not overwrite the temporary file that has not been archived yet,
+	// for example when the file is rotated twice in a second.
+	unix := time.Now().Unix()
+	for exists(tmpPath + ".tmp-" + strconv.FormatInt(unix, 10)) {
+		unix++
+	}
+	if err := os.Rename(f.Name(), tmpPath+".tmp-"+strconv.FormatInt(unix, 10)); err != nil {
 		return &Error{Inner: err, Op: OpRename}
 	}
 
@@ -332,15 +347,15 @@ func (m *manager) nextName(t time.Time) string {
 func (m *manager) manageArchives() *Error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ext := ""
+	cmpExt := "" // cmpExt is the extension of compressed files.
 	if m.compressLv != 0 {
-		ext = compressExt
+		cmpExt = compressExt
 	}
 	exclude := func(info *fileInfo) bool {
 		_, ok := m.activeFiles[info.path]
 		return ok
 	}
-	files, err := listFiles(m.dstDir, m.pattern+ext, exclude)
+	files, err := listFiles(m.dstDir, dupPattern(m.pattern)+cmpExt, exclude)
 	if err != nil {
 		return err
 	}
@@ -350,7 +365,8 @@ func (m *manager) manageArchives() *Error {
 	// from the name generated at lastTime only in the numbers.
 	for _, file := range files {
 		m.serial = max(m.serial, file.serial)
-		if name, _ := formatFileName(m.pattern, m.lastTime, file.serial, file.index); name+ext == file.name {
+		name, _ := formatFileName(m.pattern, m.lastTime, file.serial, file.index)
+		if dupName(name, m.pattern, file.dup)+cmpExt == file.name {
 			m.index = max(m.index, file.index)
 		}
 	}
@@ -392,20 +408,50 @@ func (m *manager) archiveFiles() *Error {
 		return &Error{Inner: err, Op: OpArchive}
 	}
 
+	cmpExt := "" // cmpExt is the extension of compressed files.
+	if m.compressLv != 0 {
+		cmpExt = compressExt
+	}
 	var errs []error
-	for _, file := range files {
+	// Archive from the oldest file so that older files get smaller "_n" numbers
+	// when their names are the same.
+	for _, file := range slices.Backward(files) {
 		name, _, _ := strings.CutLast(file.name, ".tmp-")
-		dstPath := filepath.Join(m.dstDir, name)
+		dstPath := m.uniquePath(name, cmpExt)
 		if m.compressLv == 0 {
 			errs = appendNonNil(errs, moveFile(file.path, dstPath))
 			continue
 		}
-		errs = appendNonNil(errs, compressFile(file.path, dstPath+compressExt, m.compressLv))
+		errs = appendNonNil(errs, compressFile(file.path, dstPath, m.compressLv))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return &Error{Inner: err, Op: OpArchive}
 	}
 	return nil
+}
+
+// uniquePath returns the path of the archived file in the dstDir.
+// The name is the file name generated from the pattern, and cmpExt is
+// the extension of compressed files appended to it.
+// If a file with the path already exists, it inserts the "_n" suffix
+// (n = 1, 2, ...) before the extension of the pattern, not before cmpExt,
+// so that the existing file is not overwritten. See [dupName].
+// For example, it returns "app.20250101_1.log.gz" for "app.20250101.log"
+// with cmpExt ".gz" when "app.20250101.log.gz" already exists.
+// It always finds a path because the number of files in the dstDir is finite.
+func (m *manager) uniquePath(name, cmpExt string) string {
+	for n := uint64(0); ; n++ {
+		path := filepath.Join(m.dstDir, dupName(name, m.pattern, n)+cmpExt)
+		if !exists(path) {
+			return path
+		}
+	}
+}
+
+// exists reports whether a file exists at the path.
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 func appendNonNil(errs []error, err error) []error {
