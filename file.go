@@ -8,6 +8,12 @@ import (
 	"time"
 )
 
+// stderrLogger is the logger used by the default HandleError.
+// It writes to os.Stderr with the date and time, in the same format as log.Println.
+// It is a different logger from the standard logger of the log package,
+// whose output may be set to a logical file by log.SetOutput.
+var stderrLogger = log.New(os.Stderr, "", log.LstdFlags)
+
 // FileProvider provides physical files as [io.Writer].
 type FileProvider interface {
 	Put(io.Writer) error
@@ -29,7 +35,12 @@ type FileConfig struct {
 	// RotateAt must return a time in the future.
 	RotateAt func() time.Time
 	// HandleError optionally handles errors that occur in the logical file.
-	// If nil, errors are written with log.Println.
+	// If nil, errors are written to os.Stderr with the date and time.
+	//
+	// HandleError must not write to this logical file, directly or indirectly.
+	// It may be called while the file is locked, so such a write deadlocks.
+	// For example, do not use log.Println in HandleError
+	// when the file is set to the log package by log.SetOutput.
 	HandleError func(error)
 	// Fallback is called with the data when writing to the
 	// current physical file fails.
@@ -43,7 +54,9 @@ func NewFile(c *FileConfig) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	handleError := func(err error) { log.Println(err) }
+	// Do not use log.Println here. The file is often used with log.SetOutput,
+	// and then log.Println would write to this file and deadlock.
+	handleError := func(err error) { stderrLogger.Println(err) }
 	if he := c.HandleError; he != nil {
 		handleError = he
 	}
