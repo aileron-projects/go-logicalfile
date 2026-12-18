@@ -156,7 +156,7 @@ func TestCreateFile(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "test.log.gz")
 		f, err := createFile(path)
 		tester.AssertEqual(t, nil, err)
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		assertFilePerm(t, path)
 	})
 }

@@ -191,7 +191,7 @@ func TestManager_Get(t *testing.T) {
 		}
 		w, _, err := m.Get()
 		tester.AssertEqual(t, nil, err)
-		defer w.(*os.File).Close()
+		defer func() { _ = w.(*os.File).Close() }()
 		assertFilePerm(t, filepath.Join(tmp, "test.log"))
 	})
 	t.Run("open file error", func(t *testing.T) {
