@@ -72,8 +72,8 @@ type ManagerConfig struct {
 	//	%u : Unix time in seconds, any number of digits. 0 <= unix
 	//	%i : index, any number of digits. 0 <= index
 	//	%H : hostname
-	//	%U : user ID. "-1" on Windows.
-	//	%G : group ID. "-1" on Windows.
+	//	%U : real user ID. "-1" on Windows.
+	//	%G : real group ID. "-1" on Windows.
 	//	%p : PID (process ID)
 	//	%P : PPID (parent process ID)
 	Pattern string
@@ -83,8 +83,8 @@ type ManagerConfig struct {
 	// ActiveFile must not contain directories.
 	// The following specifiers can be used in the name:
 	//	%H : hostname
-	//	%U : user ID. "-1" on Windows.
-	//	%G : group ID. "-1" on Windows.
+	//	%U : real user ID. "-1" on Windows.
+	//	%G : real group ID. "-1" on Windows.
 	//	%p : PID (process ID)
 	//	%P : PPID (parent process ID)
 	ActiveFile string

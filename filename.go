@@ -77,15 +77,15 @@ func listFiles(dir, pattern string, parsedAge bool, exclude func(*fileInfo) bool
 
 // replaceFixedParams replaces the following format specifiers with their values.
 //   - %H : hostname
-//   - %U : user ID. "-1" on Windows.
-//   - %G : group ID. "-1" on Windows.
+//   - %U : real user ID. "-1" on Windows.
+//   - %G : real group ID. "-1" on Windows.
 //   - %p : PID (process ID)
 //   - %P : PPID (parent process ID)
 func replaceFixedParams(pattern string) string {
 	hostname, _ := os.Hostname()
 	pattern = strings.ReplaceAll(pattern, "%H", hostname)
-	pattern = strings.ReplaceAll(pattern, "%U", strconv.Itoa(os.Getuid()))  // -1 on Windows.
-	pattern = strings.ReplaceAll(pattern, "%G", strconv.Itoa(os.Getegid())) // -1 on Windows.
+	pattern = strings.ReplaceAll(pattern, "%U", strconv.Itoa(os.Getuid())) // -1 on Windows.
+	pattern = strings.ReplaceAll(pattern, "%G", strconv.Itoa(os.Getgid())) // -1 on Windows.
 	pattern = strings.ReplaceAll(pattern, "%p", strconv.Itoa(os.Getpid()))
 	pattern = strings.ReplaceAll(pattern, "%P", strconv.Itoa(os.Getppid()))
 	return pattern
